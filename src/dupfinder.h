@@ -43,13 +43,19 @@ private:
     QProgressBar* m_progress = nullptr;
 
     class QComboBox* m_comboSmartSelect = nullptr;
+    class QComboBox* m_comboScanMode = nullptr;
     QLabel* m_lblSpaceStats = nullptr;
+};
+
+enum class ScanMode {
+    ExactMD5 = 0,
+    PerceptualImageDHash = 1
 };
 
 class DupScanWorker : public QThread {
     Q_OBJECT
 public:
-    DupScanWorker(const QString& scanDir, QObject* parent = nullptr);
+    DupScanWorker(const QString& scanDir, ScanMode mode = ScanMode::ExactMD5, QObject* parent = nullptr);
     void run() override;
 
 signals:
@@ -58,8 +64,11 @@ signals:
 
 private:
     QString m_scanDir;
+    ScanMode m_scanMode = ScanMode::ExactMD5;
     QString calculatePartialHash(const QString& filePath);
     QString calculateMD5(const QString& filePath);
+    quint64 calculateDHash(const QString& imagePath);
+    static int hammingDistance(quint64 h1, quint64 h2);
 };
 
 #endif // DUPFINDER_H

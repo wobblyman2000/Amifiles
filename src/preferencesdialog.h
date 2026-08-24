@@ -84,6 +84,7 @@ private:
     QCheckBox* m_chkAutoQueueSiblings = nullptr;
     QCheckBox* m_chkShowFolderLabel = nullptr;
     QCheckBox* m_chkPlaylistAutohide = nullptr;
+    QCheckBox* m_chkAutoCdTerminal = nullptr;
     
     // Shortcuts Mapping
     class QKeySequenceEdit* m_keyPlayCollection = nullptr;

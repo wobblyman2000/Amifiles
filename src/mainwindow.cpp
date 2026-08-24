@@ -1640,7 +1640,10 @@ void MainWindow::onFolderArtDetected(const QString& artPath) {
 
 void MainWindow::onPathChanged(const QString& path) {
     if (m_terminalPanel) {
-        m_terminalPanel->syncDirectory(path);
+        QSettings settings("Amifiles", "Amifiles");
+        if (settings.value("terminal/auto_cd_on_navigate", true).toBool()) {
+            m_terminalPanel->syncDirectory(path);
+        }
     }
     applyFolderRules(path);
     if (m_activePanel) {

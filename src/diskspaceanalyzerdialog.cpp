@@ -11,6 +11,11 @@
 #include <QDirIterator>
 #include <QApplication>
 #include <QHeaderView>
+#include <QMenu>
+#include <QAction>
+#include <QContextMenuEvent>
+#include <QClipboard>
+#include <QMessageBox>
 
 // TreeMapWidget Implementation
 
@@ -201,6 +206,27 @@ void TreeMapWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     }
 }
 
+void TreeMapWidget::contextMenuEvent(QContextMenuEvent* event) {
+    if (m_hoveredIndex < 0 || m_hoveredIndex >= m_items.size()) return;
+
+    QString targetPath = m_items[m_hoveredIndex].path;
+    if (targetPath.isEmpty()) return;
+
+    QMenu menu(this);
+    QAction* actOpen = menu.addAction("📂 Open / Locate File");
+    QAction* actCopy = menu.addAction("📋 Copy File Path");
+    QAction* actTrash = menu.addAction("🗑️ Move to Trash");
+
+    QAction* chosen = menu.exec(event->globalPos());
+    if (chosen == actOpen) {
+        emit actionRequested("open", targetPath);
+    } else if (chosen == actCopy) {
+        QApplication::clipboard()->setText(targetPath);
+    } else if (chosen == actTrash) {
+        emit actionRequested("trash", targetPath);
+    }
+}
+
 void TreeMapWidget::leaveEvent(QEvent* event) {
     Q_UNUSED(event);
     if (m_hoveredIndex != -1) {
@@ -300,6 +326,24 @@ void DiskSpaceAnalyzerDialog::setupUI() {
     m_treeMap = new TreeMapWidget(this);
     connect(m_treeMap, &TreeMapWidget::itemHovered, this, &DiskSpaceAnalyzerDialog::onItemHovered);
     connect(m_treeMap, &TreeMapWidget::fileDoubleClicked, this, &DiskSpaceAnalyzerDialog::onFileDoubleClicked);
+    connect(m_treeMap, &TreeMapWidget::actionRequested, this, [this](const QString& action, const QString& path) {
+        if (action == "open") {
+            onFileDoubleClicked(path);
+        } else if (action == "trash") {
+            if (QMessageBox::question(this, "Move to Trash", QString("Are you sure you want to move '%1' to Trash?").arg(QFileInfo(path).fileName()), QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+                if (QFile::moveToTrash(path)) {
+                    QMessageBox::information(this, "Success", "File moved to Trash.");
+                    m_treeMap->clear();
+                    m_worker = new ScanWorker(m_path, this);
+                    connect(m_worker, &ScanWorker::progressUpdate, this, &DiskSpaceAnalyzerDialog::onProgressUpdate);
+                    connect(m_worker, &ScanWorker::scanFinished, this, &DiskSpaceAnalyzerDialog::onScanFinished);
+                    m_worker->start();
+                } else {
+                    QMessageBox::warning(this, "Error", "Could not move file to Trash.");
+                }
+            }
+        }
+    });
     mainLayout->addWidget(m_treeMap, 1);
 
     // Status Area / Progress

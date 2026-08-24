@@ -44,11 +44,13 @@ public:
 signals:
     void fileDoubleClicked(const QString& path);
     void itemHovered(const QString& path, qint64 size);
+    void actionRequested(const QString& actionType, const QString& path);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     void leaveEvent(QEvent* event) override;
 
 private:

@@ -14,6 +14,10 @@
 #include <QComboBox>
 #include <QDateTime>
 
+#include <QImage>
+#include <QImageReader>
+#include <QSet>
+
 DuplicateFinderDialog::DuplicateFinderDialog(const QString& scanDir, QWidget* parent)
     : QDialog(parent), m_scanDir(scanDir) {
     setWindowTitle("Duplicate File Finder");
@@ -37,10 +41,16 @@ void DuplicateFinderDialog::setupUI() {
     m_lblHeader = new QLabel(QString("<b>Scan Folder:</b> %1").arg(QDir::toNativeSeparators(m_scanDir)), this);
     mainLayout->addWidget(m_lblHeader);
 
-    // Smart Selection Row
     QHBoxLayout* smartSelectLayout = new QHBoxLayout();
     smartSelectLayout->setSpacing(6);
-    
+
+    m_comboScanMode = new QComboBox(this);
+    m_comboScanMode->addItems({
+        "Exact Byte Duplicates (MD5 Hash)",
+        "Perceptual Image Similarity (dHash)"
+    });
+    m_comboScanMode->setStyleSheet("QComboBox { background-color: #313244; color: #89b4fa; font-weight: bold; border-radius: 4px; padding: 4px; }");
+
     QLabel* lblSmart = new QLabel("Smart Auto-Selection:", this);
     lblSmart->setStyleSheet("font-weight: bold; color: #89b4fa;");
     
@@ -58,6 +68,9 @@ void DuplicateFinderDialog::setupUI() {
     btnApplySmart->setStyleSheet("QPushButton { background-color: #89b4fa; color: #11111b; font-weight: bold; } QPushButton:hover { background-color: #b4befe; }");
     connect(btnApplySmart, &QPushButton::clicked, this, &DuplicateFinderDialog::applySmartSelection);
 
+    smartSelectLayout->addWidget(new QLabel("Scan Method:", this));
+    smartSelectLayout->addWidget(m_comboScanMode);
+    smartSelectLayout->addSpacing(10);
     smartSelectLayout->addWidget(lblSmart);
     smartSelectLayout->addWidget(m_comboSmartSelect, 1);
     smartSelectLayout->addWidget(btnApplySmart);
@@ -112,7 +125,8 @@ void DuplicateFinderDialog::onScanClicked() {
     m_progress->setVisible(true);
     m_progress->setValue(0);
 
-    DupScanWorker* worker = new DupScanWorker(m_scanDir, this);
+    ScanMode mode = (m_comboScanMode && m_comboScanMode->currentIndex() == 1) ? ScanMode::PerceptualImageDHash : ScanMode::ExactMD5;
+    DupScanWorker* worker = new DupScanWorker(m_scanDir, mode, this);
     connect(worker, &DupScanWorker::progress, this, &DuplicateFinderDialog::onScanProgress);
     connect(worker, &DupScanWorker::finished, this, &DuplicateFinderDialog::onScanFinished);
     connect(worker, &DupScanWorker::finished, worker, &QThread::deleteLater);
@@ -239,10 +253,66 @@ void DuplicateFinderDialog::onDeleteSelectedClicked() {
 
 // DupScanWorker Implementation
 
-DupScanWorker::DupScanWorker(const QString& scanDir, QObject* parent)
-    : QThread(parent), m_scanDir(scanDir) {}
+DupScanWorker::DupScanWorker(const QString& scanDir, ScanMode mode, QObject* parent)
+    : QThread(parent), m_scanDir(scanDir), m_scanMode(mode) {}
 
 void DupScanWorker::run() {
+    if (m_scanMode == ScanMode::PerceptualImageDHash) {
+        static const QStringList imgExts = { "jpg", "jpeg", "png", "webp", "bmp", "tiff" };
+        QList<QFileInfo> imgFiles;
+        QDirIterator it(m_scanDir, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            if (imgExts.contains(it.fileInfo().suffix().toLower())) {
+                imgFiles.append(it.fileInfo());
+            }
+        }
+
+        struct ImageHashInfo {
+            QString path;
+            qint64 size;
+            quint64 dhash;
+        };
+        QList<ImageHashInfo> hashes;
+        int processed = 0;
+        int total = imgFiles.size();
+
+        for (const QFileInfo& fi : imgFiles) {
+            emit progress(processed++, total, fi.absoluteFilePath());
+            quint64 h = calculateDHash(fi.absoluteFilePath());
+            if (h != 0) {
+                hashes.append({ fi.absoluteFilePath(), fi.size(), h });
+            }
+        }
+
+        QList<DupGroup> finalGroups;
+        QSet<int> visited;
+        for (int i = 0; i < hashes.size(); ++i) {
+            if (visited.contains(i)) continue;
+            QList<QString> groupPaths;
+            groupPaths.append(hashes[i].path);
+
+            for (int j = i + 1; j < hashes.size(); ++j) {
+                if (visited.contains(j)) continue;
+                if (hammingDistance(hashes[i].dhash, hashes[j].dhash) <= 6) { // <= 6 bits difference (~90% similarity)
+                    groupPaths.append(hashes[j].path);
+                    visited.insert(j);
+                }
+            }
+
+            if (groupPaths.size() > 1) {
+                visited.insert(i);
+                DupGroup group;
+                group.size = hashes[i].size;
+                group.filePaths = groupPaths;
+                finalGroups.append(group);
+            }
+        }
+
+        emit finished(finalGroups);
+        return;
+    }
+
     QList<QFileInfo> allFiles;
     QDirIterator it(m_scanDir, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
@@ -306,6 +376,37 @@ void DupScanWorker::run() {
     }
 
     emit finished(finalGroups);
+}
+
+quint64 DupScanWorker::calculateDHash(const QString& imagePath) {
+    QImageReader reader(imagePath);
+    reader.setAutoTransform(true);
+    QImage img = reader.read();
+    if (img.isNull()) return 0;
+
+    QImage scaled = img.scaled(9, 8, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    quint64 hash = 0;
+    int bitIndex = 0;
+    for (int y = 0; y < 8; ++y) {
+        const uchar* line = scaled.constScanLine(y);
+        for (int x = 0; x < 8; ++x) {
+            if (line[x] > line[x + 1]) {
+                hash |= (1ULL << bitIndex);
+            }
+            bitIndex++;
+        }
+    }
+    return hash;
+}
+
+int DupScanWorker::hammingDistance(quint64 h1, quint64 h2) {
+    quint64 diff = h1 ^ h2;
+    int count = 0;
+    while (diff > 0) {
+        count += (diff & 1);
+        diff >>= 1;
+    }
+    return count;
 }
 
 QString DupScanWorker::calculatePartialHash(const QString& filePath) {
