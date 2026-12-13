@@ -10,9 +10,7 @@ FileHistoryManager& FileHistoryManager::instance() {
 QString FileHistoryManager::getHistoryDir(const QString& filePath) const {
     QFileInfo fi(filePath);
     QString dir = fi.absolutePath();
-    QString histDir = QDir(dir).filePath(".amifiles_history");
-    QDir().mkpath(histDir);
-    return histDir;
+    return QDir(dir).filePath(".amifiles_history");
 }
 
 bool FileHistoryManager::createSnapshot(const QString& filePath) {
@@ -20,6 +18,7 @@ bool FileHistoryManager::createSnapshot(const QString& filePath) {
 
     QFileInfo fi(filePath);
     QString histDir = getHistoryDir(filePath);
+    if (!QDir().mkpath(histDir)) return false;
     QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss_zzz");
     QString snapName = QString("%1_%2.bak").arg(fi.fileName()).arg(timestamp);
     QString snapPath = QDir(histDir).filePath(snapName);
@@ -33,12 +32,14 @@ QList<RevisionSnapshot> FileHistoryManager::getRevisions(const QString& filePath
 
     QFileInfo fi(filePath);
     QString histDir = getHistoryDir(filePath);
+    QDir dir(histDir);
+    if (!dir.exists()) return list;
     QString prefix = fi.fileName() + "_";
 
-    QDir dir(histDir);
-    QFileInfoList entries = dir.entryInfoList({prefix + "*.bak"}, QDir::Files, QDir::Time);
+    QFileInfoList entries = dir.entryInfoList({"*.bak"}, QDir::Files, QDir::Time);
 
     for (const QFileInfo& entry : entries) {
+        if (!entry.fileName().startsWith(prefix)) continue;
         RevisionSnapshot snap;
         snap.snapshotPath = entry.absoluteFilePath();
         snap.timestamp = entry.lastModified();
@@ -51,10 +52,25 @@ QList<RevisionSnapshot> FileHistoryManager::getRevisions(const QString& filePath
 
 bool FileHistoryManager::restoreRevision(const QString& filePath, const QString& snapshotPath) {
     if (!QFile::exists(snapshotPath)) return false;
+    if (QFileInfo(filePath).canonicalFilePath() == QFileInfo(snapshotPath).canonicalFilePath()) return true;
 
-    // Create a backup of current before restoring!
-    createSnapshot(filePath);
+    // Create a backup of current before restoring
+    if (QFile::exists(filePath) && !createSnapshot(filePath)) {
+        return false;
+    }
 
-    QFile::remove(filePath);
-    return QFile::copy(snapshotPath, filePath);
+    QString tmpPath = filePath + ".amifiles_restore_tmp";
+    QFile::remove(tmpPath);
+    if (!QFile::copy(snapshotPath, tmpPath)) {
+        QFile::remove(tmpPath);
+        return false;
+    }
+    if (QFile::exists(filePath)) {
+        QFile::remove(filePath);
+    }
+    if (!QFile::rename(tmpPath, filePath)) {
+        QFile::remove(tmpPath);
+        return false;
+    }
+    return true;
 }

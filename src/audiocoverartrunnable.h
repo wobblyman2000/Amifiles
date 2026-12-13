@@ -4,6 +4,7 @@
 #include <QRunnable>
 #include <QString>
 #include <QObject>
+#include <QPointer>
 
 class AudioCoverArtRunnable : public QRunnable {
 public:
@@ -13,7 +14,7 @@ public:
 private:
     QString m_filePath;
     QString m_cachePath;
-    QObject* m_model;
+    QPointer<QObject> m_model;
 };
 
 #endif // AUDIOCOVERARTRUNNABLE_H

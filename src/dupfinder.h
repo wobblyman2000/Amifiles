@@ -9,17 +9,20 @@
 #include <QThread>
 #include <QFileInfo>
 #include <QList>
+#include <QPointer>
 
 struct DupGroup {
     qint64 size;
     QList<QString> filePaths;
 };
 
+class DupScanWorker;
+
 class DuplicateFinderDialog : public QDialog {
     Q_OBJECT
 public:
     DuplicateFinderDialog(const QString& scanDir, QWidget* parent = nullptr);
-    ~DuplicateFinderDialog() override = default;
+    ~DuplicateFinderDialog() override;
 
 private slots:
     void onScanClicked();
@@ -35,6 +38,7 @@ private:
     QString m_scanDir;
     QList<DupGroup> m_dupGroups;
     qint64 m_totalRedundantSpace = 0;
+    QPointer<DupScanWorker> m_worker;
 
     QLabel* m_lblHeader = nullptr;
     QTableWidget* m_table = nullptr;

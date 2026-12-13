@@ -24,6 +24,7 @@ MillerColumnsView::MillerColumnsView(QFileSystemModel* model, QWidget* parent)
 }
 
 void MillerColumnsView::setRootPath(const QString& path) {
+    if (!m_model) return;
     m_rootPath = path;
     clearColumnsRightOf(-1);
     addColumnForPath(path, m_model->index(path));
@@ -31,6 +32,7 @@ void MillerColumnsView::setRootPath(const QString& path) {
 
 void MillerColumnsView::addColumnForPath(const QString& path, const QModelIndex& index) {
     Q_UNUSED(index);
+    if (!m_model) return;
     int colIdx = m_lists.size();
 
     QListView* list = new QListView(m_container);
@@ -50,8 +52,8 @@ void MillerColumnsView::addColumnForPath(const QString& path, const QModelIndex&
     });
     connect(list, &QListView::doubleClicked, this, &MillerColumnsView::onColumnDoubleClicked);
     list->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(list, &QListView::customContextMenuRequested, this, [this](const QPoint& pos) {
-        emit customContextMenuRequested(pos);
+    connect(list, &QListView::customContextMenuRequested, this, [this, list](const QPoint& pos) {
+        emit customContextMenuRequested(list->mapTo(this, pos));
     });
 
     list->setDragEnabled(true);
@@ -77,15 +79,17 @@ void MillerColumnsView::addColumnForPath(const QString& path, const QModelIndex&
 
 void MillerColumnsView::clearColumnsRightOf(int colIdx) {
     while (m_lists.size() > colIdx + 1) {
-        QWidget* w = m_layout->itemAt(colIdx + 1)->widget();
-        m_layout->removeWidget(w);
-        m_lists.removeAt(colIdx + 1);
+        QWidget* w = m_lists.takeAt(colIdx + 1);
         m_colPaths.removeAt(colIdx + 1);
-        w->deleteLater();
+        if (w) {
+            m_layout->removeWidget(w);
+            w->deleteLater();
+        }
     }
 }
 
 void MillerColumnsView::onColumnClicked(const QModelIndex& index, int colIdx) {
+    if (!m_model) return;
     QString path = m_model->filePath(index);
     emit fileSelected(path);
 
@@ -138,8 +142,8 @@ void MillerColumnsView::onColumnClicked(const QModelIndex& index, int colIdx) {
 
         m_layout->addWidget(previewBox);
         
-        // Wrap preview box inside lists tracker so clearColumnsRightOf deletes it clean
-        m_lists.append(reinterpret_cast<QListView*>(previewBox));
+        // Track preview box in m_lists so clearColumnsRightOf deletes it cleanly
+        m_lists.append(previewBox);
         m_colPaths.append(path);
 
         scrollToEnd();
@@ -147,21 +151,25 @@ void MillerColumnsView::onColumnClicked(const QModelIndex& index, int colIdx) {
 }
 
 void MillerColumnsView::onColumnDoubleClicked(const QModelIndex& index) {
+    if (!m_model) return;
     QString path = m_model->filePath(index);
     emit fileDoubleClicked(path);
 }
 
 void MillerColumnsView::scrollToEnd() {
     QTimer::singleShot(80, this, [this]() {
-        horizontalScrollBar()->setValue(horizontalScrollBar()->maximum());
+        if (horizontalScrollBar()) {
+            horizontalScrollBar()->setValue(horizontalScrollBar()->maximum());
+        }
     });
 }
 
 QStringList MillerColumnsView::selectedPaths() const {
     QStringList paths;
+    if (!m_model) return paths;
     for (int i = m_lists.size() - 1; i >= 0; --i) {
-        QListView* list = m_lists[i];
-        if (qobject_cast<QListView*>(list)) {
+        if (QListView* list = qobject_cast<QListView*>(m_lists[i])) {
+            if (!list->selectionModel()) continue;
             QModelIndexList selected = list->selectionModel()->selectedRows();
             if (!selected.isEmpty()) {
                 for (const QModelIndex& idx : selected) {

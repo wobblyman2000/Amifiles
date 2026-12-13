@@ -12,12 +12,13 @@
 #include <QGroupBox>
 #include <QProgressBar>
 #include <QThread>
+#include <atomic>
 
 class ImageScanWorker : public QThread {
     Q_OBJECT
 public:
     ImageScanWorker(const QString& path, const QStringList& findNames, const QString& targetNamePattern, const QString& customTargetPattern, QObject* parent = nullptr);
-    void stopScan() { m_stop = true; }
+    void stopScan() { m_stop.store(true); }
 
 signals:
     void progressUpdated(int scannedCount);
@@ -32,7 +33,7 @@ private:
     QStringList m_findNames;
     QString m_targetNamePattern;
     QString m_customTargetPattern;
-    bool m_stop;
+    std::atomic<bool> m_stop;
 };
 
 class FolderImageRenamerDialog : public QDialog {

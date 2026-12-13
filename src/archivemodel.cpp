@@ -451,7 +451,7 @@ bool ArchiveModel::isDir(const QModelIndex& index) const {
             break;
         }
     }
-    if (m != this || srcIdx.row() >= m_activeEntries.size()) return false;
+    if (m != this || !srcIdx.isValid() || srcIdx.row() < 0 || srcIdx.row() >= m_activeEntries.size()) return false;
     return m_activeEntries[srcIdx.row()].isDir;
 }
 
@@ -467,7 +467,7 @@ QString ArchiveModel::entryPath(const QModelIndex& index) const {
             break;
         }
     }
-    if (m != this || srcIdx.row() >= m_activeEntries.size()) return "";
+    if (m != this || !srcIdx.isValid() || srcIdx.row() < 0 || srcIdx.row() >= m_activeEntries.size()) return "";
     return m_activeEntries[srcIdx.row()].fullVirtualPath;
 }
 
@@ -483,7 +483,7 @@ QString ArchiveModel::entryName(const QModelIndex& index) const {
             break;
         }
     }
-    if (m != this || srcIdx.row() >= m_activeEntries.size()) return "";
+    if (m != this || !srcIdx.isValid() || srcIdx.row() < 0 || srcIdx.row() >= m_activeEntries.size()) return "";
     return m_activeEntries[srcIdx.row()].name;
 }
 
@@ -601,17 +601,25 @@ bool ArchiveModel::deleteFiles(const QStringList& virtualPaths) {
         compressionType = "bzip2";
     }
     
+    bool tarFormat = m_archivePath.endsWith(".tar", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.gz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tgz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.xz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.bz2", Qt::CaseInsensitive);
+    if (!tarFormat) return false;
+
     QString tempTarPath = m_archivePath + ".temp_uncompressed.tar";
     if (compressed) {
         QProcess decompressProc;
+        decompressProc.setStandardOutputFile(tempTarPath);
         if (compressionType == "gzip") {
-            decompressProc.start("sh", {"-c", QString("gunzip -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("gzip", {"-dc", m_archivePath});
         } else if (compressionType == "xz") {
-            decompressProc.start("sh", {"-c", QString("xz -d -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("xz", {"-dc", m_archivePath});
         } else if (compressionType == "bzip2") {
-            decompressProc.start("sh", {"-c", QString("bunzip2 -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("bzip2", {"-dc", m_archivePath});
         }
-        if (!decompressProc.waitForFinished() || decompressProc.exitCode() != 0) {
+        if (!decompressProc.waitForFinished(-1) || decompressProc.exitStatus() != QProcess::NormalExit || decompressProc.exitCode() != 0) {
             QFile::remove(tempTarPath);
             return false;
         }
@@ -621,34 +629,44 @@ bool ArchiveModel::deleteFiles(const QStringList& virtualPaths) {
     }
     
     QProcess deleteProc;
-    QStringList tarArgs = { "--delete", "-f", tempTarPath };
+    QStringList tarArgs = { "--delete", "-f", tempTarPath, "--" };
     tarArgs.append(virtualPaths);
     deleteProc.start("tar", tarArgs);
-    if (!deleteProc.waitForFinished() || deleteProc.exitCode() != 0) {
+    if (!deleteProc.waitForFinished(-1) || deleteProc.exitStatus() != QProcess::NormalExit || deleteProc.exitCode() != 0) {
         QFile::remove(tempTarPath);
         return false;
     }
     
+    QString tempOutPath = m_archivePath + ".tmp_replace";
+    QFile::remove(tempOutPath);
     if (compressed) {
         QProcess compressProc;
+        compressProc.setStandardOutputFile(tempOutPath);
         if (compressionType == "gzip") {
-            compressProc.start("sh", {"-c", QString("gzip -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("gzip", {"-c", tempTarPath});
         } else if (compressionType == "xz") {
-            compressProc.start("sh", {"-c", QString("xz -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("xz", {"-c", tempTarPath});
         } else if (compressionType == "bzip2") {
-            compressProc.start("sh", {"-c", QString("bzip2 -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("bzip2", {"-c", tempTarPath});
         }
-        bool ok = compressProc.waitForFinished() && compressProc.exitCode() == 0;
+        bool ok = compressProc.waitForFinished(-1) && compressProc.exitStatus() == QProcess::NormalExit && compressProc.exitCode() == 0;
         QFile::remove(tempTarPath);
         if (ok) {
-            loadArchive(m_archivePath);
-            return true;
+            QFile::remove(m_archivePath);
+            if (QFile::rename(tempOutPath, m_archivePath)) {
+                loadArchive(m_archivePath);
+                return true;
+            }
         }
+        QFile::remove(tempOutPath);
         return false;
     } else {
         QFile::remove(m_archivePath);
-        bool ok = QFile::copy(tempTarPath, m_archivePath);
-        QFile::remove(tempTarPath);
+        bool ok = QFile::rename(tempTarPath, m_archivePath);
+        if (!ok) {
+            ok = QFile::copy(tempTarPath, m_archivePath);
+            QFile::remove(tempTarPath);
+        }
         if (ok) {
             loadArchive(m_archivePath);
             return true;
@@ -760,17 +778,28 @@ bool ArchiveModel::addFiles(const QStringList& localPaths) {
         compressionType = "bzip2";
     }
     
+    bool tarFormat = m_archivePath.endsWith(".tar", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.gz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tgz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.xz", Qt::CaseInsensitive) ||
+                     m_archivePath.endsWith(".tar.bz2", Qt::CaseInsensitive);
+    if (!tarFormat) {
+        QDir(tempAddDir).removeRecursively();
+        return false;
+    }
+
     QString tempTarPath = m_archivePath + ".temp_uncompressed.tar";
     if (compressed) {
         QProcess decompressProc;
+        decompressProc.setStandardOutputFile(tempTarPath);
         if (compressionType == "gzip") {
-            decompressProc.start("sh", {"-c", QString("gunzip -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("gzip", {"-dc", m_archivePath});
         } else if (compressionType == "xz") {
-            decompressProc.start("sh", {"-c", QString("xz -d -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("xz", {"-dc", m_archivePath});
         } else if (compressionType == "bzip2") {
-            decompressProc.start("sh", {"-c", QString("bunzip2 -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+            decompressProc.start("bzip2", {"-dc", m_archivePath});
         }
-        if (!decompressProc.waitForFinished() || decompressProc.exitCode() != 0) {
+        if (!decompressProc.waitForFinished(-1) || decompressProc.exitStatus() != QProcess::NormalExit || decompressProc.exitCode() != 0) {
             QFile::remove(tempTarPath);
             QDir(tempAddDir).removeRecursively();
             return false;
@@ -785,36 +814,46 @@ bool ArchiveModel::addFiles(const QStringList& localPaths) {
     
     QProcess addProc;
     addProc.setWorkingDirectory(tempAddDir);
-    QStringList tarArgs = { "-rf", tempTarPath };
+    QStringList tarArgs = { "-rf", tempTarPath, "--" };
     tarArgs.append(relativePathsToZip);
     addProc.start("tar", tarArgs);
-    if (!addProc.waitForFinished() || addProc.exitCode() != 0) {
+    if (!addProc.waitForFinished(-1) || addProc.exitStatus() != QProcess::NormalExit || addProc.exitCode() != 0) {
         QFile::remove(tempTarPath);
         QDir(tempAddDir).removeRecursively();
         return false;
     }
     
+    QString tempOutPath = m_archivePath + ".tmp_replace";
+    QFile::remove(tempOutPath);
     if (compressed) {
         QProcess compressProc;
+        compressProc.setStandardOutputFile(tempOutPath);
         if (compressionType == "gzip") {
-            compressProc.start("sh", {"-c", QString("gzip -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("gzip", {"-c", tempTarPath});
         } else if (compressionType == "xz") {
-            compressProc.start("sh", {"-c", QString("xz -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("xz", {"-c", tempTarPath});
         } else if (compressionType == "bzip2") {
-            compressProc.start("sh", {"-c", QString("bzip2 -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+            compressProc.start("bzip2", {"-c", tempTarPath});
         }
-        bool ok = compressProc.waitForFinished() && compressProc.exitCode() == 0;
+        bool ok = compressProc.waitForFinished(-1) && compressProc.exitStatus() == QProcess::NormalExit && compressProc.exitCode() == 0;
         QFile::remove(tempTarPath);
         QDir(tempAddDir).removeRecursively();
         if (ok) {
-            loadArchive(m_archivePath);
-            return true;
+            QFile::remove(m_archivePath);
+            if (QFile::rename(tempOutPath, m_archivePath)) {
+                loadArchive(m_archivePath);
+                return true;
+            }
         }
+        QFile::remove(tempOutPath);
         return false;
     } else {
         QFile::remove(m_archivePath);
-        bool ok = QFile::copy(tempTarPath, m_archivePath);
-        QFile::remove(tempTarPath);
+        bool ok = QFile::rename(tempTarPath, m_archivePath);
+        if (!ok) {
+            ok = QFile::copy(tempTarPath, m_archivePath);
+            QFile::remove(tempTarPath);
+        }
         QDir(tempAddDir).removeRecursively();
         if (ok) {
             loadArchive(m_archivePath);
@@ -978,14 +1017,15 @@ bool ArchiveModel::createDirectory(const QString& name) {
         QString tempTarPath = m_archivePath + ".temp_uncompressed.tar";
         if (compressed) {
             QProcess decompressProc;
+            decompressProc.setStandardOutputFile(tempTarPath);
             if (compressionType == "gzip") {
-                decompressProc.start("sh", {"-c", QString("gunzip -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+                decompressProc.start("gzip", {"-dc", m_archivePath});
             } else if (compressionType == "xz") {
-                decompressProc.start("sh", {"-c", QString("xz -d -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+                decompressProc.start("xz", {"-dc", m_archivePath});
             } else if (compressionType == "bzip2") {
-                decompressProc.start("sh", {"-c", QString("bunzip2 -c \"%1\" > \"%2\"").arg(m_archivePath).arg(tempTarPath)});
+                decompressProc.start("bzip2", {"-dc", m_archivePath});
             }
-            if (!decompressProc.waitForFinished() || decompressProc.exitCode() != 0) {
+            if (!decompressProc.waitForFinished(-1) || decompressProc.exitStatus() != QProcess::NormalExit || decompressProc.exitCode() != 0) {
                 QFile::remove(tempTarPath);
                 QDir(tempAddDir).removeRecursively();
                 return false;
@@ -1000,36 +1040,46 @@ bool ArchiveModel::createDirectory(const QString& name) {
         
         QProcess addProc;
         addProc.setWorkingDirectory(tempAddDir);
-        QStringList tarArgs = { "-rf", tempTarPath };
+        QStringList tarArgs = { "-rf", tempTarPath, "--" };
         tarArgs.append(relativePathsToZip);
         addProc.start("tar", tarArgs);
-        if (!addProc.waitForFinished() || addProc.exitCode() != 0) {
+        if (!addProc.waitForFinished(-1) || addProc.exitStatus() != QProcess::NormalExit || addProc.exitCode() != 0) {
             QFile::remove(tempTarPath);
             QDir(tempAddDir).removeRecursively();
             return false;
         }
         
+        QString tempOutPath = m_archivePath + ".tmp_replace";
+        QFile::remove(tempOutPath);
         if (compressed) {
             QProcess compressProc;
+            compressProc.setStandardOutputFile(tempOutPath);
             if (compressionType == "gzip") {
-                compressProc.start("sh", {"-c", QString("gzip -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+                compressProc.start("gzip", {"-c", tempTarPath});
             } else if (compressionType == "xz") {
-                compressProc.start("sh", {"-c", QString("xz -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+                compressProc.start("xz", {"-c", tempTarPath});
             } else if (compressionType == "bzip2") {
-                compressProc.start("sh", {"-c", QString("bzip2 -c \"%1\" > \"%2\"").arg(tempTarPath).arg(m_archivePath)});
+                compressProc.start("bzip2", {"-c", tempTarPath});
             }
-            bool ok = compressProc.waitForFinished() && compressProc.exitCode() == 0;
+            bool ok = compressProc.waitForFinished(-1) && compressProc.exitStatus() == QProcess::NormalExit && compressProc.exitCode() == 0;
             QFile::remove(tempTarPath);
             QDir(tempAddDir).removeRecursively();
             if (ok) {
-                loadArchive(m_archivePath);
-                return true;
+                QFile::remove(m_archivePath);
+                if (QFile::rename(tempOutPath, m_archivePath)) {
+                    loadArchive(m_archivePath);
+                    return true;
+                }
             }
+            QFile::remove(tempOutPath);
             return false;
         } else {
             QFile::remove(m_archivePath);
-            bool ok = QFile::copy(tempTarPath, m_archivePath);
-            QFile::remove(tempTarPath);
+            bool ok = QFile::rename(tempTarPath, m_archivePath);
+            if (!ok) {
+                ok = QFile::copy(tempTarPath, m_archivePath);
+                QFile::remove(tempTarPath);
+            }
             QDir(tempAddDir).removeRecursively();
             if (ok) {
                 loadArchive(m_archivePath);
@@ -1043,9 +1093,13 @@ bool ArchiveModel::createDirectory(const QString& name) {
 }
 
 QString ArchiveModel::extractDirRecursively(const QString& virtualDirPath) {
-    QString scratchDir = "/home/dave/.gemini/antigravity/scratch/extracted";
+    QString scratchDir = QDir::cleanPath(QDir::temp().filePath("amifiles_extracted"));
+    QDir().mkpath(scratchDir);
+    const QString scratchPrefix = scratchDir + "/";
+
     QFileInfo dirInfo(virtualDirPath);
     QString dirName = dirInfo.fileName();
+    if (dirName.isEmpty() || dirName == "." || dirName == "..") return "";
     
     QString prefix = virtualDirPath + "/";
     QString parentVirtualPath;
@@ -1054,7 +1108,8 @@ QString ArchiveModel::extractDirRecursively(const QString& virtualDirPath) {
         parentVirtualPath = virtualDirPath.left(lastSlash);
     }
     
-    QString localRootDir = QDir(scratchDir).filePath(dirName);
+    QString localRootDir = QDir::cleanPath(QDir(scratchDir).filePath(dirName));
+    if (!localRootDir.startsWith(scratchPrefix)) return "";
     QDir().mkpath(localRootDir);
     
     for (const ArchiveFileEntry& entry : m_allEntries) {
@@ -1063,7 +1118,9 @@ QString ArchiveModel::extractDirRecursively(const QString& virtualDirPath) {
             if (!parentVirtualPath.isEmpty()) {
                 relativePath = entry.fullVirtualPath.mid(parentVirtualPath.length() + 1);
             }
-            QString localDest = QDir(scratchDir).filePath(relativePath);
+            if (QDir::isAbsolutePath(relativePath)) continue;
+            QString localDest = QDir::cleanPath(QDir(scratchDir).filePath(relativePath));
+            if (!localDest.startsWith(scratchPrefix)) continue; // Zip Slip guard
             
             if (entry.isDir) {
                 QDir().mkpath(localDest);

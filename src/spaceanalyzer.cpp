@@ -38,12 +38,17 @@ void SpaceAnalyzerWorker::run() {
     qint64 totalSize = 0;
     m_fileCount = 0;
 
-    QFileInfoList infoList = dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden);
+    QFileInfoList infoList = dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden | QDir::NoSymLinks);
+    bool cancelled = false;
     for (const QFileInfo& info : infoList) {
         {
             QMutexLocker locker(&m_mutex);
-            if (m_cancel) break;
+            if (m_cancel) {
+                cancelled = true;
+                break;
+            }
         }
+        if (info.isSymLink()) continue;
 
         SpaceEntry entry;
         entry.name = info.fileName();
@@ -63,12 +68,14 @@ void SpaceAnalyzerWorker::run() {
         entries.append(entry);
     }
 
-    emit finished(entries, totalSize);
+    if (!cancelled) {
+        emit finished(entries, totalSize);
+    }
 }
 
 qint64 SpaceAnalyzerWorker::calculateSize(const QString& path) {
     qint64 size = 0;
-    QDirIterator it(path, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         {
             QMutexLocker locker(&m_mutex);
@@ -76,6 +83,7 @@ qint64 SpaceAnalyzerWorker::calculateSize(const QString& path) {
         }
 
         it.next();
+        if (it.fileInfo().isSymLink()) continue;
         size += it.fileInfo().size();
         m_fileCount++;
 

@@ -32,7 +32,16 @@ int main(int argc, char* argv[]) {
     
     const char* inputPath = argv[1];
     const char* outputPath = argv[2];
-    int duration = (argc >= 4) ? std::stoi(argv[3]) : 180; // default 3 minutes
+    int duration = 180; // default 3 minutes
+    if (argc >= 4) {
+        try {
+            duration = std::stoi(argv[3]);
+            if (duration <= 0) duration = 180;
+        } catch (...) {
+            std::cerr << "Invalid duration specified, defaulting to 180 seconds." << std::endl;
+            duration = 180;
+        }
+    }
     
     // Load tune
     SidTune tune(inputPath);
@@ -84,9 +93,12 @@ int main(int argc, char* argv[]) {
     out.write(reinterpret_cast<const char*>(&header), sizeof(header));
     
     // Render loop
-    uint32_t totalSamples = 0;
-    uint32_t sampleRate = 44100;
-    uint32_t targetSamples = duration * sampleRate;
+    if (duration > 21600) {
+        duration = 21600; // Cap at 6 hours to stay safely below 4 GiB RIFF WAV limit
+    }
+    uint64_t totalSamples = 0;
+    uint64_t sampleRate = 44100;
+    uint64_t targetSamples = static_cast<uint64_t>(duration) * sampleRate;
     
     // Buffer size
     // Under PAL, C64 speed is 985248 cycles/second.
@@ -103,22 +115,37 @@ int main(int argc, char* argv[]) {
         if (played == 0) {
             played = 900; // fallback
         }
+        if (static_cast<size_t>(played) > outputBuffer.size() / 2) {
+            played = static_cast<int>(outputBuffer.size() / 2);
+        }
         
         unsigned int mixed = player.mix(outputBuffer.data(), played);
         if (mixed == 0) break;
         
-        out.write(reinterpret_cast<const char*>(outputBuffer.data()), mixed * sizeof(short));
+        out.write(reinterpret_cast<const char*>(outputBuffer.data()), static_cast<std::streamsize>(mixed * sizeof(short)));
+        if (!out) {
+            std::cerr << "Write error while rendering WAV output." << std::endl;
+            return 1;
+        }
         totalSamples += (mixed / 2); // 2 channels
     }
     
     // Write correct sizes to header
-    uint32_t dataSize = totalSamples * 2 * sizeof(short); // Stereo, 16-bit
+    uint64_t dataSize64 = totalSamples * 2 * sizeof(short); // Stereo, 16-bit
+    if (dataSize64 > UINT32_MAX - 36) {
+        dataSize64 = UINT32_MAX - 36;
+    }
+    uint32_t dataSize = static_cast<uint32_t>(dataSize64);
     header.subchunk2Size = dataSize;
     header.chunkSize = 36 + dataSize;
     
     out.seekp(0);
     out.write(reinterpret_cast<const char*>(&header), sizeof(header));
     out.close();
+    if (!out) {
+        std::cerr << "Failed to finalize WAV header." << std::endl;
+        return 1;
+    }
     
     std::cout << "Successfully rendered " << duration << " seconds of SID to WAV." << std::endl;
     return 0;

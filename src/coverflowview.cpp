@@ -33,6 +33,10 @@ void CoverFlowView::setModel(QAbstractItemModel* model) {
         disconnect(m_model, &QAbstractItemModel::rowsRemoved, this, &CoverFlowView::onModelReset);
         disconnect(m_model, &QAbstractItemModel::layoutChanged, this, &CoverFlowView::onModelReset);
     }
+    if (m_selectionModel) {
+        disconnect(m_selectionModel, &QItemSelectionModel::selectionChanged, this, &CoverFlowView::onSelectionChanged);
+        m_selectionModel = nullptr;
+    }
     m_model = model;
     m_rootIndex = QModelIndex(); // Clear root index to prevent matching stale/dangling indexes of the old model
     if (m_model) {
@@ -117,11 +121,13 @@ void CoverFlowView::onSelectionChanged(const QItemSelection& selected, const QIt
     Q_UNUSED(selected);
     Q_UNUSED(deselected);
     if (!m_selectionModel || !m_model) return;
+    int count = m_model->rowCount(m_rootIndex);
+    if (count <= 0) return;
     QModelIndexList list = m_selectionModel->selectedIndexes();
-    if (!list.isEmpty()) {
+    if (!list.isEmpty() && list.first().parent() == m_rootIndex) {
         int idx = list.first().row();
         if (idx != m_currentIndex) {
-            m_currentIndex = qBound(0, idx, m_model->rowCount(m_rootIndex) - 1);
+            m_currentIndex = qBound(0, idx, count - 1);
             update();
         }
     }

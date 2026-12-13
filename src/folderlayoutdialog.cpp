@@ -1551,14 +1551,13 @@ void FolderLayoutDialog::onCaptureUI() {
 }
 
 void FolderLayoutDialog::onApplyNow() {
-    int row = m_listWidget->currentRow();
-    if (row < 0 || row >= m_rules.size()) return;
+    if (m_currentIndex < 0 || m_currentIndex >= m_rules.size()) return;
 
-    harvestCurrentProfile(row);
+    harvestCurrentProfile(m_currentIndex);
     MainWindow* mw = qobject_cast<MainWindow*>(parent());
     if (mw) {
-        mw->applyProfile(m_rules[row]);
-        QMessageBox::information(this, "Apply Layout", QString("Layout profile '%1' applied to active panel successfully!").arg(m_rules[row].name));
+        mw->applyProfile(m_rules[m_currentIndex]);
+        QMessageBox::information(this, "Apply Layout", QString("Layout profile '%1' applied to active panel successfully!").arg(m_rules[m_currentIndex].name));
     }
 }
 
@@ -1566,10 +1565,9 @@ void FolderLayoutDialog::onCaptureTabs() {
     MainWindow* mw = qobject_cast<MainWindow*>(parent());
     if (!mw) return;
 
-    int row = m_listWidget->currentRow();
-    if (row < 0 || row >= m_rules.size()) return;
+    if (m_currentIndex < 0 || m_currentIndex >= m_rules.size()) return;
 
-    FolderLayoutRule& r = m_rules[row];
+    FolderLayoutRule& r = m_rules[m_currentIndex];
     r.leftPaths.clear();
     for (int i = 0; i < mw->m_leftTabWidget->count(); ++i) {
         FilePanel* fp = qobject_cast<FilePanel*>(mw->m_leftTabWidget->widget(i));
@@ -1592,10 +1590,9 @@ void FolderLayoutDialog::onCaptureTabs() {
 }
 
 void FolderLayoutDialog::onClearTabs() {
-    int row = m_listWidget->currentRow();
-    if (row < 0 || row >= m_rules.size()) return;
+    if (m_currentIndex < 0 || m_currentIndex >= m_rules.size()) return;
 
-    FolderLayoutRule& r = m_rules[row];
+    FolderLayoutRule& r = m_rules[m_currentIndex];
     r.leftPaths.clear();
     r.rightPaths.clear();
     r.leftActiveIndex = 0;
@@ -1623,13 +1620,19 @@ void FolderLayoutDialog::onSave() {
         harvestCurrentProfile(m_currentIndex);
     }
     
-    // Validate rules condition path/values are configured (excluding "Default")
+    // Validate rules condition path/values are configured (excluding "Default" and Templates)
     for (int i = 0; i < m_rules.size(); ++i) {
         const auto& r = m_rules[i];
-        if (r.autoApply && r.value.isEmpty() && r.name.toLower() != "default") {
+        if (r.autoApply && r.value.isEmpty() && r.name.toLower() != "default" && r.ruleType != "Template") {
             QMessageBox::warning(this, "Validation Failed", 
                                  QString("Profile '%1' is set to auto-apply but has an empty match value. Please fill or disable auto-apply.").arg(r.name));
-            m_listWidget->setCurrentRow(i);
+            for (int row = 0; row < m_listWidget->count(); ++row) {
+                QListWidgetItem* item = m_listWidget->item(row);
+                if (item && (item->flags() & Qt::ItemIsSelectable) && item->data(Qt::UserRole).toInt() == i) {
+                    m_listWidget->setCurrentRow(row);
+                    break;
+                }
+            }
             return;
         }
     }

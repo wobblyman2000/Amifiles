@@ -445,8 +445,7 @@ void FilePanel::setupUI() {
     m_fileModel->setRootPath("");
     connect(m_fileModel, &QFileSystemModel::fileRenamed, this, [](const QString& path, const QString& oldName, const QString& newName) {
         Q_UNUSED(oldName);
-        QString parentDir = QFileInfo(path).absolutePath();
-        QString newFilePath = QDir(parentDir).filePath(newName);
+        QString newFilePath = QDir(path).filePath(newName);
         QFile(newFilePath).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
     });
 
@@ -1596,7 +1595,8 @@ bool FilePanel::eventFilter(QObject* watched, QEvent* event) {
             if (!idx.isValid()) {
                 m_rubberBandOrigin = pos;
                 m_rubberBandTargetView = targetW;
-                if (!m_rubberBand) {
+                if (!m_rubberBand || m_rubberBand->parentWidget() != targetW) {
+                    if (m_rubberBand) m_rubberBand->deleteLater();
                     m_rubberBand = new QRubberBand(QRubberBand::Rectangle, targetW);
                 }
                 m_rubberBand->setGeometry(QRect(m_rubberBandOrigin, QSize()));
@@ -2061,7 +2061,7 @@ bool FilePanel::eventFilter(QObject* watched, QEvent* event) {
                     QAction* actCopy = menu.addAction("Copy Here");
                     QAction* actMove = menu.addAction("Move Here");
                     menu.addSeparator();
-                    QAction* actCancel = menu.addAction("Cancel");
+                    menu.addAction("Cancel");
                     
                     QAction* chosen = menu.exec(QCursor::pos());
                     if (chosen == actCopy) {
@@ -3411,14 +3411,8 @@ void FilePanel::updateStatusText() {
     } else {
         qint64 totalSize = 0;
         for (const QModelIndex& index : selectedRows) {
-            QString path;
-            if (m_flatViewEnabled) {
-                QModelIndex srcIndex = m_flatProxyModel->mapToSource(index);
-                path = m_flatModel->filePath(srcIndex);
-            } else {
-                QModelIndex srcIndex = m_proxyModel->mapToSource(index);
-                path = m_fileModel->filePath(srcIndex);
-            }
+            QString path = filePathFromIndex(index);
+            if (path.isEmpty()) continue;
             QFileInfo info(path);
             if (info.isFile()) {
                 totalSize += info.size();
@@ -3461,7 +3455,6 @@ void FilePanel::refresh() {
     if (m_flatViewEnabled) {
         m_flatModel->setRootPath(m_currentPath);
     } else {
-        QModelIndex srcIndex = m_fileModel->index(m_currentPath);
         m_fileModel->setRootPath("");
         m_fileModel->setRootPath(m_currentPath);
     }
@@ -4078,8 +4071,6 @@ void FilePanel::onCustomContextMenu(const QPoint& pos) {
     // Dynamic context menu initialization
 
     QMenu menu(this);
-    QStyle* style = QApplication::style();
-    bool isTheater = (m_viewStack->currentWidget() == m_theaterListView || m_viewStack->currentWidget() == m_theaterContainer);
 
     QStringList curSelected = selectedPaths();
     QString selectedPath;
@@ -5721,7 +5712,7 @@ void FilePanel::createArchive(bool secure) {
 void FilePanel::extractArchive() {
     QStringList curSelected = selectedPaths();
     if (curSelected.isEmpty()) return;
-    ArchiveDialog* dlg = new ArchiveDialog(ArchiveDialog::ModeExtract, curSelected.first(), m_currentPath, this);
+    ArchiveDialog* dlg = new ArchiveDialog(ArchiveDialog::ModeExtract, curSelected.first(), m_currentPath, false, true, this);
     connect(dlg, &QDialog::accepted, this, &FilePanel::refresh);
     dlg->show();
 }
@@ -6701,7 +6692,6 @@ void FilePanel::onSearchContextMenu(const QPoint& pos) {
 
 void FilePanel::onSearchEditContextMenu(const QPoint& pos) {
     QMenu menu(this);
-    QStyle* style = QApplication::style();
     
     QAction* actSavePreset = menu.addAction("Save Current Search as Preset...");
     QMenu* menuPresets = menu.addMenu("Load Search Preset");
@@ -6983,7 +6973,6 @@ void FilePanel::onDoubleClickedPath(const QString& path) {
 
     QSettings settings("Amifiles", "Amifiles");
     bool doubleclickAddsToQueue = settings.value("preferences/doubleclick_adds_to_queue", false).toBool();
-    bool zenActive = settings.value("preferences/zen_mode", false).toBool();
     bool isTheater = (m_viewStack->currentWidget() == m_theaterContainer || m_viewStack->currentWidget() == m_theaterListView);
 
     bool shouldPlayOnDoubleclick = builtinPlayerDoubleclick;
@@ -7990,8 +7979,8 @@ void CasingRunnable::run() {
         int logoX = coverX + (coverW - logoW) / 2;
         int logoY = coverY + (headerH - logoH) / 2;
         
-        static QImage dvdLogoImg;
-        if (dvdLogoImg.isNull()) {
+        static const QImage dvdLogoImg = []() {
+            QImage img;
             QByteArray base64Data = QByteArray::fromBase64(
                 "iVBORw0KGgoAAAANSUhEUgAAAHgAAAA4CAYAAAA2PDy+AAASNklEQVR4nNVdebAeRRH/zffeywEJAQlH"
                 "goABhHAGEi4LUBSVUg4VQcDSKhEUCxH9QzygwNKSqwTBW5GoUFCIiliCSCGXhSCXIASMyCVHEiAJJJCE"
@@ -8073,8 +8062,9 @@ void CasingRunnable::run() {
                 "eozjvy0r5Ks67N7Hv8eQhoGSFedtn+2RrWxHhWSCU3WpKtGEp4KzSg4VzIjKDVfpsTx3zE6II+jKae/+"
                 "Fxj1i6ytpm11vAtDCEVYV3H9D4GT69GR43ZsAAAAAElFTkSuQmCC"
             );
-            dvdLogoImg.loadFromData(base64Data, "PNG");
-        }
+            img.loadFromData(base64Data, "PNG");
+            return img;
+        }();
         if (!dvdLogoImg.isNull()) {
             painter.drawImage(QRect(logoX, logoY, logoW, logoH), dvdLogoImg);
         }
@@ -8160,8 +8150,6 @@ void CasingRunnable::run() {
         painter.drawRect(coverX, coverY, coverW, headerH);
 
         // B. Draw the Blu-ray logo inside the header
-        int centerX = coverX + coverW / 2;
-        
         // Blu-ray Text
         QFont brFont("Arial");
         brFont.setPixelSize(qMax(6, qRound(9.0 * scaleFactor)));
@@ -8591,7 +8579,7 @@ void FilePanel::syncPlaylist(const QStringList& playlistPaths, int currentIndex)
     }
     if (currentIndex >= 0 && currentIndex < m_trackListWidget->count()) {
         m_trackListWidget->setCurrentRow(currentIndex);
-        if (viewModeIndex() == 10 && m_bottomTitle) {
+        if (viewModeIndex() == 10 && m_bottomTitle && m_trackListWidget->item(currentIndex)) {
             m_bottomTitle->setText(m_trackListWidget->item(currentIndex)->text());
         }
     }
@@ -8861,12 +8849,17 @@ void AudioVisualizerWidget::updateAudioPath() {
             if (ext == "wav") {
                 loadWavData(activePath);
             } else {
-                QString tempPath = QDir::temp().filePath(QString("amifiles_analysis_panel_%1.wav").arg(qApp->applicationPid()));
+                static std::atomic<quint64> s_panelWavCounter{0};
+                QString tempPath = QDir::temp().filePath(QString("amifiles_analysis_panel_%1_%2.wav").arg(qApp->applicationPid()).arg(++s_panelWavCounter));
                 QProcess* proc = new QProcess(this);
+                connect(proc, &QProcess::errorOccurred, this, [proc](QProcess::ProcessError err) {
+                    if (err == QProcess::FailedToStart) proc->deleteLater();
+                });
                 connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, tempPath, proc](int exitCode, QProcess::ExitStatus exitStatus) {
                     if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                         loadWavData(tempPath);
                     }
+                    QFile::remove(tempPath);
                     proc->deleteLater();
                 });
                 proc->start("ffmpeg", QStringList() << "-y" << "-i" << activePath 
@@ -8886,34 +8879,47 @@ void AudioVisualizerWidget::loadWavData(const QString& wavPath) {
     m_audioData = file.readAll();
     file.close();
 
+    m_samples = nullptr;
+    m_numSamples = 0;
+
     if (m_audioData.size() < 44) return;
     if (m_audioData.mid(0, 4) != "RIFF" || m_audioData.mid(8, 4) != "WAVE") return;
 
-    int pos = 12;
-    int dataOffset = -1;
-    int dataSize = 0;
+    qsizetype pos = 12;
+    qsizetype dataOffset = -1;
+    quint32 dataSize = 0;
     int sampleRate = 22050;
     int numChannels = 1;
+    const qsizetype totalSize = m_audioData.size();
 
-    while (pos + 8 <= m_audioData.size()) {
+    while (pos + 8 <= totalSize) {
         QByteArray chunkId = m_audioData.mid(pos, 4);
-        int chunkSize = *reinterpret_cast<const int*>(m_audioData.constData() + pos + 4);
+        quint32 chunkSize = 0;
+        std::memcpy(&chunkSize, m_audioData.constData() + pos + 4, sizeof(quint32));
+        if (chunkSize > static_cast<quint64>(totalSize - (pos + 8))) {
+            break;
+        }
         if (chunkId == "fmt ") {
-            if (chunkSize >= 16) {
-                numChannels = *reinterpret_cast<const int16_t*>(m_audioData.constData() + pos + 8 + 2);
-                sampleRate = *reinterpret_cast<const int*>(m_audioData.constData() + pos + 8 + 4);
+            if (chunkSize >= 16 && pos + 24 <= totalSize) {
+                int16_t ch = 0;
+                int32_t sr = 0;
+                std::memcpy(&ch, m_audioData.constData() + pos + 8 + 2, sizeof(int16_t));
+                std::memcpy(&sr, m_audioData.constData() + pos + 8 + 4, sizeof(int32_t));
+                if (ch > 0) numChannels = ch;
+                if (sr > 0) sampleRate = sr;
             }
         } else if (chunkId == "data") {
             dataOffset = pos + 8;
             dataSize = chunkSize;
             break;
         }
-        pos += 8 + chunkSize;
+        pos += 8 + static_cast<qsizetype>(chunkSize);
     }
 
-    if (dataOffset != -1 && dataOffset + dataSize <= m_audioData.size()) {
+    if (dataOffset != -1 && sampleRate > 0 && numChannels > 0 &&
+        dataSize <= static_cast<quint64>(totalSize - dataOffset)) {
         m_samples = reinterpret_cast<const int16_t*>(m_audioData.constData() + dataOffset);
-        m_numSamples = dataSize / 2;
+        m_numSamples = static_cast<int>(dataSize / 2);
         m_sampleRate = sampleRate;
         m_numChannels = numChannels;
     }
@@ -9006,6 +9012,7 @@ void AudioVisualizerWidget::paintEvent(QPaintEvent* event) {
     
     int w = width();
     int h = height();
+    if (w <= 0 || h <= 0) return;
     
     if (m_style == VerticalBars) {
         int numBars = 15;
@@ -9118,12 +9125,11 @@ void AudioVisualizerWidget::paintEvent(QPaintEvent* event) {
 void FilePanel::playCurrentOrSelectedFolder() {
     QString targetFolder = m_currentPath;
     
-    QModelIndexList selected = m_treeView->selectionModel()->selectedRows();
+    QModelIndexList selected = m_treeView->selectionModel() ? m_treeView->selectionModel()->selectedRows() : QModelIndexList();
     if (!selected.isEmpty()) {
-        QModelIndex srcIndex = m_proxyModel->mapToSource(selected.first());
-        QFileInfo info = m_fileModel->fileInfo(srcIndex);
-        if (info.isDir()) {
-            targetFolder = info.absoluteFilePath();
+        QString path = filePathFromIndex(selected.first());
+        if (!path.isEmpty() && QFileInfo(path).isDir()) {
+            targetFolder = path;
         }
     }
     
@@ -9137,12 +9143,11 @@ void FilePanel::playCurrentOrSelectedFolder() {
 void FilePanel::queueCurrentOrSelectedFolder() {
     QString targetFolder = m_currentPath;
     
-    QModelIndexList selected = m_treeView->selectionModel()->selectedRows();
+    QModelIndexList selected = m_treeView->selectionModel() ? m_treeView->selectionModel()->selectedRows() : QModelIndexList();
     if (!selected.isEmpty()) {
-        QModelIndex srcIndex = m_proxyModel->mapToSource(selected.first());
-        QFileInfo info = m_fileModel->fileInfo(srcIndex);
-        if (info.isDir()) {
-            targetFolder = info.absoluteFilePath();
+        QString path = filePathFromIndex(selected.first());
+        if (!path.isEmpty() && QFileInfo(path).isDir()) {
+            targetFolder = path;
         }
     }
     
@@ -10287,10 +10292,10 @@ void FilePanel::calculateSelectedFolderSizes() {
                 }
                 if (self) {
                     QMetaObject::invokeMethod(self, [self, targetPath, totalBytes]() {
-                        if (self->m_proxyModel) {
+                        if (self && self->m_proxyModel) {
                             self->m_proxyModel->setFolderSizeCache(targetPath, totalBytes);
                         }
-                    });
+                    }, Qt::QueuedConnection);
                 }
             });
         }
@@ -10368,10 +10373,15 @@ void FilePanel::selectByWildcardPattern() {
     QAbstractItemModel* model = isFlatViewEnabled() ? static_cast<QAbstractItemModel*>(m_flatProxyModel) : static_cast<QAbstractItemModel*>(m_proxyModel);
     if (!model) return;
 
+    QAbstractItemView* activeViewWidget = nullptr;
+    if (m_viewStack->currentIndex() == 0) activeViewWidget = m_treeView;
+    else if (m_viewStack->currentIndex() == 1) activeViewWidget = m_listView;
+    QModelIndex rootIdx = activeViewWidget ? activeViewWidget->rootIndex() : m_treeView->rootIndex();
+
     QItemSelection selection;
-    int rowCount = model->rowCount();
+    int rowCount = model->rowCount(rootIdx);
     for (int r = 0; r < rowCount; ++r) {
-        QModelIndex idx = model->index(r, 0);
+        QModelIndex idx = model->index(r, 0, rootIdx);
         QString fileName = model->data(idx, Qt::DisplayRole).toString();
 
         bool match = false;
@@ -10386,10 +10396,6 @@ void FilePanel::selectByWildcardPattern() {
             selection.select(idx, idx);
         }
     }
-
-    QAbstractItemView* activeViewWidget = nullptr;
-    if (m_viewStack->currentIndex() == 0) activeViewWidget = m_treeView;
-    else if (m_viewStack->currentIndex() == 1) activeViewWidget = m_listView;
 
     if (activeViewWidget && activeViewWidget->selectionModel()) {
         activeViewWidget->selectionModel()->select(selection, QItemSelectionModel::Select | QItemSelectionModel::Rows);

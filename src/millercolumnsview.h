@@ -34,6 +34,6 @@ private:
     QString m_rootPath;
     QWidget* m_container = nullptr;
     QHBoxLayout* m_layout = nullptr;
-    QList<QListView*> m_lists;
+    QList<QWidget*> m_lists;
     QList<QString> m_colPaths;
 };

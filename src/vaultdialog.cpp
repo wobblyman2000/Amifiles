@@ -23,21 +23,22 @@ void VaultWorker::run() {
     if (m_encrypt) {
         emit progress(10, "Creating temporary archive...");
         
-        // tar -cf tempTar -C parentDir baseName
-        QStringList tarArgs = {"-cf", tempTar, "-C", parentDir, baseName};
+        // tar -cf tempTar -C parentDir -- baseName
+        QStringList tarArgs = {"-cf", tempTar, "-C", parentDir, "--", baseName};
         QByteArray err;
         if (!runProcess("tar", tarArgs, &err)) {
+            shredFile(tempTar);
             emit finished(false, "Failed to create archive: " + QString::fromUtf8(err));
             return;
         }
 
         emit progress(50, "Encrypting archive (AES-256)...");
         
-        // openssl enc -aes-256-cbc -salt -pbkdf2 -in tempTar -out destVault -k password
-        QString destVault = parentDir + "/" + info.baseName() + ".vault";
-        QStringList encArgs = {"enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", tempTar, "-out", destVault, "-k", m_password};
+        QString destVault = parentDir + "/" + info.fileName() + ".vault";
+        QStringList encArgs = {"enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", tempTar, "-out", destVault, "-pass", "stdin"};
         if (!runProcess("openssl", encArgs, &err)) {
             shredFile(tempTar);
+            QFile::remove(destVault);
             emit finished(false, "Failed to encrypt: " + QString::fromUtf8(err));
             return;
         }
@@ -49,8 +50,7 @@ void VaultWorker::run() {
     } else {
         emit progress(15, "Decrypting vault (AES-256)...");
         
-        // openssl enc -d -aes-256-cbc -salt -pbkdf2 -in sourcePath -out tempTar -k password
-        QStringList decArgs = {"enc", "-d", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", m_sourcePath, "-out", tempTar, "-k", m_password};
+        QStringList decArgs = {"enc", "-d", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", m_sourcePath, "-out", tempTar, "-pass", "stdin"};
         QByteArray err;
         if (!runProcess("openssl", decArgs, &err)) {
             shredFile(tempTar);
@@ -78,12 +78,23 @@ void VaultWorker::run() {
 bool VaultWorker::runProcess(const QString& cmd, const QStringList& args, QByteArray* errOutput) {
     QProcess proc;
     proc.start(cmd, args);
-    if (!proc.waitForFinished(30000)) {
-        if (errOutput) *errOutput = "Operation timed out.";
-        proc.kill();
+    if (!proc.waitForStarted(5000)) {
+        if (errOutput) *errOutput = "Failed to start process: " + cmd.toUtf8();
         return false;
     }
-    if (proc.exitCode() != 0) {
+    if (cmd == "openssl" && args.contains("stdin")) {
+        proc.write((m_password + "\n").toUtf8());
+        proc.closeWriteChannel();
+    }
+    while (!proc.waitForFinished(250)) {
+        if (isInterruptionRequested()) {
+            proc.kill();
+            proc.waitForFinished(2000);
+            if (errOutput) *errOutput = "Operation cancelled.";
+            return false;
+        }
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         if (errOutput) *errOutput = proc.readAllStandardError();
         return false;
     }

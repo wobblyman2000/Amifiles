@@ -14,7 +14,8 @@
 
 class ImageResizeDialog : public QDialog {
 public:
-    ImageResizeDialog(int currentW, int currentH, QWidget* parent = nullptr) : QDialog(parent), m_aspectRatio(double(currentW) / currentH) {
+    ImageResizeDialog(int currentW, int currentH, QWidget* parent = nullptr)
+        : QDialog(parent), m_aspectRatio(currentH > 0 ? (double(currentW) / currentH) : 1.0) {
         setWindowTitle("Resize Image");
         
         QFormLayout* layout = new QFormLayout(this);
@@ -45,7 +46,7 @@ public:
         
         // Auto-update height/width when aspect ratio is preserved
         connect(m_spinWidth, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int w) {
-            if (m_checkAspect->isChecked() && !m_updating) {
+            if (m_checkAspect->isChecked() && !m_updating && m_aspectRatio > 0.0001) {
                 m_updating = true;
                 m_spinHeight->setValue(qRound(w / m_aspectRatio));
                 m_updating = false;
@@ -91,30 +92,38 @@ void ImageEditorCanvas::setImage(const QImage& img) {
 }
 
 QImage ImageEditorCanvas::currentImage() const {
+    if (m_baseImage.isNull()) return m_baseImage;
+
     // Bake all annotations and rotations into the final image
     QImage result = m_baseImage.copy();
     QPainter painter(&result);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    // Map annotations onto image coordinate space
-    double scaleX = static_cast<double>(m_baseImage.width()) / width();
-    double scaleY = static_cast<double>(m_baseImage.height()) / height();
+    QSize dispSize = m_baseImage.size().scaled(size(), Qt::KeepAspectRatio);
+    if (dispSize.width() <= 0 || dispSize.height() <= 0) return result;
+
+    int startX = (width() - dispSize.width()) / 2;
+    int startY = (height() - dispSize.height()) / 2;
+    double scale = static_cast<double>(m_baseImage.width()) / dispSize.width();
+
+    auto mapPoint = [&](const QPoint& pt) -> QPointF {
+        return QPointF((pt.x() - startX) * scale, (pt.y() - startY) * scale);
+    };
 
     for (const Annotation& ann : m_annotations) {
-        painter.setPen(QPen(ann.color, 3 * scaleX));
+        painter.setPen(QPen(ann.color, qMax(1.0, 3.0 * scale)));
         
         if (ann.tool == ToolPen && ann.points.size() > 1) {
             for (int i = 1; i < ann.points.size(); ++i) {
-                painter.drawLine(ann.points[i-1] * scaleX, ann.points[i] * scaleX);
+                painter.drawLine(mapPoint(ann.points[i-1]), mapPoint(ann.points[i]));
             }
         } else if (ann.tool == ToolLine && ann.points.size() == 2) {
-            painter.drawLine(ann.points[0] * scaleX, ann.points[1] * scaleX);
+            painter.drawLine(mapPoint(ann.points[0]), mapPoint(ann.points[1]));
         } else if (ann.tool == ToolRect && ann.points.size() == 2) {
-            QRect rect(ann.points[0], ann.points[1]);
-            painter.drawRect(QRect(rect.topLeft() * scaleX, rect.bottomRight() * scaleX));
+            painter.drawRect(QRectF(mapPoint(ann.points[0]), mapPoint(ann.points[1])).normalized());
         } else if (ann.tool == ToolText && !ann.points.isEmpty()) {
-            painter.setFont(QFont("Outfit", 12 * scaleX, QFont::Bold));
-            painter.drawText(ann.points[0] * scaleX, ann.text);
+            painter.setFont(QFont("Outfit", qMax(1, qRound(12 * scale)), QFont::Bold));
+            painter.drawText(mapPoint(ann.points[0]), ann.text);
         }
     }
     return result;

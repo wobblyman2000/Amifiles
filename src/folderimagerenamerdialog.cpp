@@ -241,11 +241,11 @@ ImageScanWorker::ImageScanWorker(const QString& path, const QStringList& findNam
     : QThread(parent), m_path(path), m_findNames(findNames), m_targetNamePattern(targetNamePattern), m_customTargetPattern(customTargetPattern), m_stop(false) {}
 
 void ImageScanWorker::run() {
-    QDirIterator it(m_path, QDir::Files, QDirIterator::Subdirectories | QDirIterator::FollowSymlinks);
+    QDirIterator it(m_path, QDir::Files, QDirIterator::Subdirectories);
     int scanned = 0;
     int matches = 0;
 
-    while (it.hasNext() && !m_stop) {
+    while (it.hasNext() && !m_stop.load()) {
         it.next();
         scanned++;
         if (scanned % 50 == 0) {
@@ -286,7 +286,9 @@ void ImageScanWorker::run() {
             matches++;
         }
     }
-    emit scanFinished(matches);
+    if (!m_stop.load()) {
+        emit scanFinished(matches);
+    }
 }
 
 // ==================== FolderImageRenamerDialog Slots ====================
@@ -294,6 +296,7 @@ void ImageScanWorker::run() {
 void FolderImageRenamerDialog::onScan() {
     // If worker is running, cancel/stop it
     if (m_worker && m_worker->isRunning()) {
+        disconnect(m_worker, nullptr, this, nullptr);
         m_worker->stopScan();
         m_worker->wait();
         m_worker->deleteLater();
@@ -434,9 +437,14 @@ void FolderImageRenamerDialog::onApplyRename() {
         if (!checkItem || checkItem->checkState() != Qt::Checked) continue;
 
         QString origPath = checkItem->data(Qt::UserRole).toString();
-        QString targetDir = m_tablePreview->item(i, 1)->text();
-        QString targetName = m_tablePreview->item(i, 3)->text().trimmed();
-        QString origName = m_tablePreview->item(i, 2)->text();
+        QTableWidgetItem* dirItem = m_tablePreview->item(i, 1);
+        QTableWidgetItem* origNameItem = m_tablePreview->item(i, 2);
+        QTableWidgetItem* targetNameItem = m_tablePreview->item(i, 3);
+        if (!dirItem || !origNameItem || !targetNameItem) continue;
+
+        QString targetDir = dirItem->text();
+        QString origName = origNameItem->text();
+        QString targetName = targetNameItem->text().trimmed();
 
         if (targetName.isEmpty()) {
             failCount++;

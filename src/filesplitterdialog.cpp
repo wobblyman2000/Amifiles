@@ -96,7 +96,11 @@ void FileSplitterDialog::executeSplit() {
     qint64 chunkSizeBytes = chunkSizeMb * 1024 * 1024;
 
     qint64 totalSize = srcFile.size();
-    int partCount = (totalSize + chunkSizeBytes - 1) / chunkSizeBytes;
+    if (totalSize == 0) {
+        m_lblStatus->setText("Cannot split an empty (0-byte) file.");
+        return;
+    }
+    int partCount = static_cast<int>((totalSize + chunkSizeBytes - 1) / chunkSizeBytes);
 
     m_progress->setMaximum(partCount);
     m_progress->setValue(0);
@@ -108,6 +112,7 @@ void FileSplitterDialog::executeSplit() {
         QFile partFile(partPath);
         if (!partFile.open(QIODevice::WriteOnly)) {
             m_lblStatus->setText("Error creating chunk: " + partPath);
+            m_btnExecute->setEnabled(true);
             return;
         }
 
@@ -115,8 +120,21 @@ void FileSplitterDialog::executeSplit() {
         while (bytesWritten < chunkSizeBytes && !srcFile.atEnd()) {
             qint64 toRead = qMin((qint64)buffer.size(), chunkSizeBytes - bytesWritten);
             qint64 read = srcFile.read(buffer.data(), toRead);
-            if (read <= 0) break;
-            partFile.write(buffer.constData(), read);
+            if (read < 0) {
+                partFile.close();
+                QFile::remove(partPath);
+                m_lblStatus->setText("Read error while splitting file.");
+                m_btnExecute->setEnabled(true);
+                return;
+            }
+            if (read == 0) break;
+            if (partFile.write(buffer.constData(), read) != read) {
+                partFile.close();
+                QFile::remove(partPath);
+                m_lblStatus->setText("Write error (disk full?) while creating chunk: " + partPath);
+                m_btnExecute->setEnabled(true);
+                return;
+            }
             bytesWritten += read;
         }
         partFile.close();
@@ -132,34 +150,69 @@ void FileSplitterDialog::executeSplit() {
 }
 
 void FileSplitterDialog::executeJoin() {
-    QFileInfo fi(m_targetPath);
     QString basePath = m_targetPath;
-    if (basePath.endsWith(".001")) {
-        basePath.chop(4);
-    }
+    static const QRegularExpression partRegex(R"(\.\d{3}$)");
+    basePath.remove(partRegex);
 
-    QFile outFile(basePath);
-    if (!outFile.open(QIODevice::WriteOnly)) {
-        m_lblStatus->setText("Error creating output file.");
-        return;
+    if (QFile::exists(basePath)) {
+        auto reply = QMessageBox::question(this, "Overwrite File",
+            QString("'%1' already exists. Overwrite it?").arg(QFileInfo(basePath).fileName()),
+            QMessageBox::Yes | QMessageBox::No);
+        if (reply != QMessageBox::Yes) return;
     }
 
     int part = 1;
     QByteArray buffer(64 * 1024, 0);
+    QFile outFile;
+
     while (true) {
         QString partPath = QString("%1.%2").arg(basePath).arg(part, 3, 10, QChar('0'));
         if (!QFile::exists(partPath)) break;
 
+        if (part == 1) {
+            outFile.setFileName(basePath);
+            if (!outFile.open(QIODevice::WriteOnly)) {
+                m_lblStatus->setText("Error creating output file.");
+                return;
+            }
+        }
+
         QFile partFile(partPath);
-        if (!partFile.open(QIODevice::ReadOnly)) break;
+        if (!partFile.open(QIODevice::ReadOnly)) {
+            outFile.close();
+            QFile::remove(basePath);
+            m_lblStatus->setText("Error reading part: " + partPath);
+            QMessageBox::critical(this, "Join Failed", "Could not read part: " + partPath);
+            return;
+        }
 
         while (!partFile.atEnd()) {
             qint64 read = partFile.read(buffer.data(), buffer.size());
-            if (read <= 0) break;
-            outFile.write(buffer.constData(), read);
+            if (read < 0) {
+                partFile.close();
+                outFile.close();
+                QFile::remove(basePath);
+                m_lblStatus->setText("Read error while joining part: " + partPath);
+                return;
+            }
+            if (read == 0) break;
+            if (outFile.write(buffer.constData(), read) != read) {
+                partFile.close();
+                outFile.close();
+                QFile::remove(basePath);
+                m_lblStatus->setText("Write error (disk full?) while joining file.");
+                QMessageBox::critical(this, "Join Failed", "Write error while recombining parts.");
+                return;
+            }
         }
         partFile.close();
         part++;
+    }
+
+    if (part == 1) {
+        m_lblStatus->setText("No valid split parts (.001, etc.) found to join.");
+        QMessageBox::warning(this, "Join Failed", "Could not find part .001 for this file.");
+        return;
     }
 
     outFile.close();

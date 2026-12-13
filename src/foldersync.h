@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QFileInfo>
 #include <QThread>
+#include <QPointer>
 
 struct SyncItem {
     QString relativePath;
@@ -22,7 +23,7 @@ class FolderSyncDialog : public QDialog {
     Q_OBJECT
 public:
     FolderSyncDialog(const QString& leftDir, const QString& rightDir, QWidget* parent = nullptr);
-    ~FolderSyncDialog() override = default;
+    ~FolderSyncDialog() override;
 
 private slots:
     void onCompareClicked();
@@ -51,6 +52,7 @@ private:
     QLabel* m_lblStatConflicts = nullptr;
 
     QList<SyncItem> m_syncItems;
+    QPointer<QThread> m_activeWorker;
 };
 
 class CompareWorker : public QThread {

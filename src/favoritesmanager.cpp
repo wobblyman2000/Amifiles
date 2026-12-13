@@ -79,7 +79,7 @@ void FavoritesManager::setDynamicRules(const QList<DynamicFavoriteRule>& rules) 
 static void scanDirRecursively(const QString& path, const QList<DynamicFavoriteRule>& rules, QStringList& matches, int& count) {
     if (count >= 2000) return;
     QDir dir(path);
-    QStringList entryList = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QStringList entryList = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
     for (const QString& entry : entryList) {
         if (entry.startsWith('.')) continue; // Skip hidden directories completely
         
@@ -95,7 +95,7 @@ static void scanDirRecursively(const QString& path, const QList<DynamicFavoriteR
             } else if (r.ruleType == "Recent") {
                 int hours = r.value.toInt();
                 if (hours <= 0) hours = 24;
-                if (dirInfo.lastModified().secsTo(QDateTime::currentDateTime()) <= hours * 3600) {
+                if (dirInfo.lastModified().secsTo(QDateTime::currentDateTime()) <= static_cast<qint64>(hours) * 3600) {
                     matchesRule = true;
                 }
             }

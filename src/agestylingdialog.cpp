@@ -179,7 +179,26 @@ void AgeStylingDialog::populateTable() {
     }
 }
 
+static void syncAgeRulesFromTable(QTableWidget* table, QList<AgeColorRule>& rules) {
+    rules.clear();
+    for (int i = 0; i < table->rowCount(); ++i) {
+        AgeColorRule r;
+        QLineEdit* nameEdit = qobject_cast<QLineEdit*>(table->cellWidget(i, 0));
+        r.name = nameEdit ? nameEdit->text().trimmed() : "Rule";
+        QComboBox* opCombo = qobject_cast<QComboBox*>(table->cellWidget(i, 1));
+        r.op = opCombo ? (opCombo->currentIndex() == 0 ? "<=" : ">=") : "<=";
+        QSpinBox* daysSpin = qobject_cast<QSpinBox*>(table->cellWidget(i, 2));
+        r.days = daysSpin ? daysSpin->value() : 30;
+        QTableWidgetItem* colorItem = table->item(i, 3);
+        r.color = colorItem ? colorItem->text().trimmed() : "None";
+        QComboBox* iconCombo = qobject_cast<QComboBox*>(table->cellWidget(i, 4));
+        r.icon = iconCombo ? iconCombo->currentData().toString() : "";
+        rules.append(r);
+    }
+}
+
 void AgeStylingDialog::onAddRule() {
+    syncAgeRulesFromTable(m_table, m_rules);
     AgeColorRule r;
     r.name = "New Rule";
     r.op = "<=";
@@ -192,6 +211,7 @@ void AgeStylingDialog::onAddRule() {
 }
 
 void AgeStylingDialog::onDeleteRule() {
+    syncAgeRulesFromTable(m_table, m_rules);
     int row = m_table->currentRow();
     if (row < 0 || row >= m_rules.size()) {
         QMessageBox::warning(this, "Selection Required", "Please select a rule row to delete.");

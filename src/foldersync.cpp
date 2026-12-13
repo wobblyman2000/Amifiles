@@ -117,14 +117,24 @@ void FolderSyncDialog::setupUI() {
     mainLayout->addLayout(ctrlLayout);
 }
 
+FolderSyncDialog::~FolderSyncDialog() {
+    if (m_activeWorker) {
+        disconnect(m_activeWorker, nullptr, this, nullptr);
+        m_activeWorker->requestInterruption();
+        m_activeWorker->wait();
+    }
+}
+
 void FolderSyncDialog::onCompareClicked() {
+    if (m_activeWorker && m_activeWorker->isRunning()) return;
     m_btnCompare->setEnabled(false);
     m_btnSync->setEnabled(false);
     m_table->setRowCount(0);
 
     CompareWorker* worker = new CompareWorker(m_leftDir, m_rightDir, m_chkRecursive->isChecked(), this);
+    m_activeWorker = worker;
     connect(worker, &CompareWorker::finished, this, &FolderSyncDialog::onCompareFinished);
-    connect(worker, &CompareWorker::finished, worker, &QThread::deleteLater);
+    connect(worker, &QThread::finished, worker, &QThread::deleteLater);
     worker->start();
 }
 
@@ -209,15 +219,17 @@ void FolderSyncDialog::onCompareFinished(const QList<SyncItem>& items) {
 }
 
 void FolderSyncDialog::onSyncClicked() {
+    if (m_activeWorker && m_activeWorker->isRunning()) return;
     m_btnCompare->setEnabled(false);
     m_btnSync->setEnabled(false);
     m_progress->setVisible(true);
     m_progress->setValue(0);
 
     SyncWorker* worker = new SyncWorker(m_leftDir, m_rightDir, m_syncItems, m_cmbDirection->currentIndex(), this);
+    m_activeWorker = worker;
     connect(worker, &SyncWorker::progress, this, &FolderSyncDialog::onSyncProgress);
     connect(worker, &SyncWorker::finished, this, &FolderSyncDialog::onSyncFinished);
-    connect(worker, &SyncWorker::finished, worker, &QThread::deleteLater);
+    connect(worker, &QThread::finished, worker, &QThread::deleteLater);
     worker->start();
 }
 
@@ -326,14 +338,10 @@ void SyncWorker::run() {
         if (m_direction == 0) {
             if (item.leftInfo.exists()) {
                 copyLeftToRight = true;
-            } else if (item.rightInfo.exists()) {
-                QFile::remove(rightPath);
             }
         } else if (m_direction == 1) {
             if (item.rightInfo.exists()) {
                 copyRightToLeft = true;
-            } else if (item.leftInfo.exists()) {
-                QFile::remove(leftPath);
             }
         } else if (m_direction == 2) {
             if (item.status == "Left Only" || item.status == "Left Newer") {

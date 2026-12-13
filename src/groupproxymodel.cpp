@@ -187,6 +187,7 @@ QString GroupProxyModel::getGroupValue(const QModelIndex& sourceIndex) const {
         return "Unknown Decade";
     } else if (m_groupType == "Rating") {
         int r = TagManager::instance().getFileRating(filePath);
+        r = qBound(0, r, 5);
         if (r <= 0) return "No Rating";
         return QString(r, QChar(0x2605)) + QString(5 - r, QChar(0x2606));
     } else if (m_groupType == "Type") {
@@ -206,18 +207,20 @@ QModelIndex GroupProxyModel::mapToSource(const QModelIndex& proxyIndex) const {
     }
 
     quintptr id = proxyIndex.internalId();
-    if (id > 0 && id <= 10000) {
+    quintptr groupPart = id >> 32;
+    if (groupPart == 0) {
         return QModelIndex();
     }
 
-    int groupIdx = (id >> 16) - 1;
-    int childRow = (id & 0xFFFF) - 1;
+    int groupIdx = static_cast<int>(groupPart - 1);
+    int childRow = static_cast<int>((id & 0xFFFFFFFFULL) - 1);
 
     if (groupIdx >= 0 && groupIdx < m_groups.size()) {
         QString groupName = m_groups[groupIdx];
-        const QList<QModelIndex>& list = m_groupMap[groupName];
+        const QList<QPersistentModelIndex>& list = m_groupMap[groupName];
         if (childRow >= 0 && childRow < list.size()) {
-            QModelIndex sourceIdx = list[childRow];
+            const QPersistentModelIndex& sourceIdx = list[childRow];
+            if (!sourceIdx.isValid()) return QModelIndex();
             return sourceModel()->index(sourceIdx.row(), proxyIndex.column(), sourceIdx.parent());
         }
     }
@@ -229,10 +232,10 @@ QModelIndex GroupProxyModel::mapFromSource(const QModelIndex& sourceIndex) const
 
     for (int g = 0; g < m_groups.size(); ++g) {
         QString gName = m_groups[g];
-        const QList<QModelIndex>& list = m_groupMap[gName];
+        const QList<QPersistentModelIndex>& list = m_groupMap[gName];
         for (int r = 0; r < list.size(); ++r) {
-            if (list[r].row() == sourceIndex.row() && list[r].parent() == sourceIndex.parent()) {
-                quintptr id = ((g + 1) << 16) | (r + 1);
+            if (list[r].isValid() && list[r].row() == sourceIndex.row() && list[r].parent() == sourceIndex.parent()) {
+                quintptr id = (static_cast<quintptr>(g + 1) << 32) | static_cast<quintptr>(r + 1);
                 return createIndex(r, sourceIndex.column(), id);
             }
         }
@@ -244,22 +247,25 @@ QModelIndex GroupProxyModel::index(int row, int column, const QModelIndex& paren
     if (!m_groupingActive || !sourceModel()) {
         return QModelIndex();
     }
+    if (column < 0 || column >= columnCount(parent)) {
+        return QModelIndex();
+    }
 
     if (!parent.isValid()) {
         if (row >= 0 && row < m_groups.size()) {
-            return createIndex(row, column, row + 1);
+            return createIndex(row, column, static_cast<quintptr>(row + 1));
         }
         return QModelIndex();
     }
 
     quintptr pid = parent.internalId();
-    if (pid > 0 && pid <= 10000) {
-        int groupIdx = pid - 1;
+    if ((pid >> 32) == 0 && pid > 0) {
+        int groupIdx = static_cast<int>(pid - 1);
         if (groupIdx >= 0 && groupIdx < m_groups.size()) {
             QString groupName = m_groups[groupIdx];
             int childCount = m_groupMap[groupName].size();
             if (row >= 0 && row < childCount) {
-                quintptr id = ((groupIdx + 1) << 16) | (row + 1);
+                quintptr id = (static_cast<quintptr>(groupIdx + 1) << 32) | static_cast<quintptr>(row + 1);
                 return createIndex(row, column, id);
             }
         }
@@ -273,13 +279,14 @@ QModelIndex GroupProxyModel::parent(const QModelIndex& child) const {
     }
 
     quintptr id = child.internalId();
-    if (id > 0 && id <= 10000) {
+    quintptr groupPart = id >> 32;
+    if (groupPart == 0 && id > 0) {
         return QModelIndex();
     }
 
-    int groupIdx = (id >> 16) - 1;
+    int groupIdx = static_cast<int>(groupPart - 1);
     if (groupIdx >= 0 && groupIdx < m_groups.size()) {
-        return createIndex(groupIdx, 0, groupIdx + 1);
+        return createIndex(groupIdx, 0, static_cast<quintptr>(groupIdx + 1));
     }
     return QModelIndex();
 }
@@ -301,8 +308,8 @@ int GroupProxyModel::rowCount(const QModelIndex& parent) const {
     }
 
     quintptr pid = parent.internalId();
-    if (pid > 0 && pid <= 10000) {
-        int groupIdx = pid - 1;
+    if ((pid >> 32) == 0 && pid > 0) {
+        int groupIdx = static_cast<int>(pid - 1);
         if (groupIdx >= 0 && groupIdx < m_groups.size()) {
             return m_groupMap[m_groups[groupIdx]].size();
         }
@@ -311,6 +318,7 @@ int GroupProxyModel::rowCount(const QModelIndex& parent) const {
 }
 
 int GroupProxyModel::columnCount(const QModelIndex& parent) const {
+    Q_UNUSED(parent);
     if (!m_groupingActive || !sourceModel()) {
         return 0;
     }
@@ -323,8 +331,8 @@ QVariant GroupProxyModel::data(const QModelIndex& index, int role) const {
     }
 
     quintptr id = index.internalId();
-    if (id > 0 && id <= 10000) {
-        int groupIdx = id - 1;
+    if ((id >> 32) == 0 && id > 0) {
+        int groupIdx = static_cast<int>(id - 1);
         if (groupIdx >= 0 && groupIdx < m_groups.size()) {
             QString groupName = m_groups[groupIdx];
             int count = m_groupMap[groupName].size();
@@ -348,6 +356,7 @@ QVariant GroupProxyModel::data(const QModelIndex& index, int role) const {
     }
 
     QModelIndex sourceIdx = mapToSource(index);
+    if (!sourceIdx.isValid()) return QVariant();
     return sourceModel()->data(sourceIdx, role);
 }
 
@@ -368,12 +377,16 @@ Qt::ItemFlags GroupProxyModel::flags(const QModelIndex& index) const {
 }
 
 void GroupProxyModel::onSourceDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight, const QList<int>& roles) {
-    if (!m_groupingActive) return;
+    if (!m_groupingActive || !sourceModel()) return;
     if (roles.size() == 1 && roles.first() == Qt::DecorationRole) {
-        QModelIndex proxyTopLeft = mapFromSource(topLeft);
-        QModelIndex proxyBottomRight = mapFromSource(bottomRight);
-        if (proxyTopLeft.isValid() && proxyBottomRight.isValid()) {
-            emit dataChanged(proxyTopLeft, proxyBottomRight, roles);
+        if (topLeft.parent() == bottomRight.parent()) {
+            for (int r = topLeft.row(); r <= bottomRight.row(); ++r) {
+                QModelIndex srcIdx = sourceModel()->index(r, topLeft.column(), topLeft.parent());
+                QModelIndex pIdx = mapFromSource(srcIdx);
+                if (pIdx.isValid()) {
+                    emit dataChanged(pIdx, pIdx, roles);
+                }
+            }
         }
         return;
     }

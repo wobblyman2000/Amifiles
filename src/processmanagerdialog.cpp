@@ -180,8 +180,11 @@ double ProcessManagerDialog::getSystemCpuUsage() {
     unsigned long long active = user + userLow + sys;
     unsigned long long total = active + idle;
 
-    unsigned long long deltaActive = active - m_lastUser - m_lastUserLow - m_lastSys;
-    unsigned long long deltaTotal = total - m_lastUser - m_lastUserLow - m_lastSys - m_lastIdle;
+    unsigned long long lastActive = m_lastUser + m_lastUserLow + m_lastSys;
+    unsigned long long lastTotal = lastActive + m_lastIdle;
+
+    unsigned long long deltaActive = (active >= lastActive) ? (active - lastActive) : 0;
+    unsigned long long deltaTotal = (total >= lastTotal) ? (total - lastTotal) : 0;
 
     m_lastUser = user;
     m_lastUserLow = userLow;
@@ -202,10 +205,13 @@ double ProcessManagerDialog::getSystemMemUsage() {
 
     QString line;
     while (in.readLineInto(&line)) {
-        if (line.startsWith("MemTotal:")) {
-            total = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts)[1].toLongLong();
-        } else if (line.startsWith("MemAvailable:")) {
-            available = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts)[1].toLongLong();
+        QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        if (parts.size() >= 2) {
+            if (line.startsWith("MemTotal:")) {
+                total = parts[1].toLongLong();
+            } else if (line.startsWith("MemAvailable:")) {
+                available = parts[1].toLongLong();
+            }
         }
     }
     file.close();
@@ -236,7 +242,7 @@ void ProcessManagerDialog::loadProcesses() {
     // Filter selection matching state
     int selectedPid = -1;
     int curRow = m_table->currentRow();
-    if (curRow >= 0) {
+    if (curRow >= 0 && m_table->item(curRow, 0)) {
         selectedPid = m_table->item(curRow, 0)->text().toInt();
     }
 
@@ -288,7 +294,7 @@ void ProcessManagerDialog::onSearchChanged(const QString&) {
 
 void ProcessManagerDialog::onKillProcess() {
     int curRow = m_table->currentRow();
-    if (curRow < 0) return;
+    if (curRow < 0 || !m_table->item(curRow, 0) || !m_table->item(curRow, 4)) return;
 
     QString pid = m_table->item(curRow, 0)->text();
     QString name = m_table->item(curRow, 4)->text();
@@ -301,7 +307,7 @@ void ProcessManagerDialog::onKillProcess() {
 
 void ProcessManagerDialog::onForceKillProcess() {
     int curRow = m_table->currentRow();
-    if (curRow < 0) return;
+    if (curRow < 0 || !m_table->item(curRow, 0) || !m_table->item(curRow, 4)) return;
 
     QString pid = m_table->item(curRow, 0)->text();
     QString name = m_table->item(curRow, 4)->text();

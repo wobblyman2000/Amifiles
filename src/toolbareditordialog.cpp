@@ -448,12 +448,19 @@ void ToolbarEditorDialog::onItemFieldChanged() {
         childItem->setIcon(QIcon::fromTheme("edit-clear-all"));
     } else {
         obj["name"] = m_txtItemName->text();
-        obj["id"] = m_comboInternalAction->currentText();
+        obj["id"] = (type == "internal") ? m_comboInternalAction->currentText() : "";
         obj["command"] = m_txtItemCommand->text();
-        obj["icon"] = m_txtItemIcon->text();
+        QString iconStr = m_txtItemIcon->text().trimmed();
+        obj["icon"] = iconStr;
         
         childItem->setText(m_txtItemName->text());
-        childItem->setIcon(QIcon::fromTheme(m_txtItemIcon->text()));
+        if (iconStr.startsWith("theme:")) {
+            childItem->setIcon(QIcon::fromTheme(iconStr.mid(6)));
+        } else if (QFileInfo::exists(iconStr)) {
+            childItem->setIcon(QIcon(iconStr));
+        } else {
+            childItem->setIcon(QIcon::fromTheme(iconStr));
+        }
     }
 
     childItem->setData(Qt::UserRole, obj);

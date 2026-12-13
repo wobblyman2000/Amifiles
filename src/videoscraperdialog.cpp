@@ -16,6 +16,7 @@
 #include <QMessageBox>
 #include <QNetworkRequest>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTextDocument>
 #include <QGroupBox>
 #include <QRegularExpression>
@@ -457,6 +458,7 @@ void VideoScraperDialog::onTableSelectionChanged() {
 
     m_alternativePosterUrls.clear();
     m_selectedPosterUrl = res.posterUrl;
+    m_galleryGeneration++;
     m_galleryList->clear();
 
     if (!res.posterUrl.isEmpty()) {
@@ -465,7 +467,7 @@ void VideoScraperDialog::onTableSelectionChanged() {
         m_lblPosterPreview->setText("No poster available");
     }
 
-    fetchAlternativePosters(res.id, m_comboType->currentText() == "TV Shows");
+    fetchAlternativePosters(res.id, m_comboType->currentText() == "TV Show");
 
     m_btnApply->setEnabled(true);
 }
@@ -488,12 +490,14 @@ void VideoScraperDialog::fetchAlternativePosters(const QString& id, bool isTV) {
         }
     }
 
+    const quint64 gen = m_galleryGeneration;
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::UserAgentHeader, "Amifiles Video Scraper");
     QNetworkReply* reply = m_networkManager->get(req);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, isTV]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, isTV, gen]() {
         reply->deleteLater();
+        if (m_galleryGeneration != gen) return;
         if (reply->error() != QNetworkReply::NoError) return;
 
         QByteArray data = reply->readAll();
@@ -527,17 +531,22 @@ void VideoScraperDialog::fetchAlternativePosters(const QString& id, bool isTV) {
         
         for (int i = 0; i < m_alternativePosterUrls.size(); ++i) {
             QString url = m_alternativePosterUrls[i];
-            QListWidgetItem* item = new QListWidgetItem(m_galleryList);
+            QListWidgetItem* item = new QListWidgetItem();
             item->setSizeHint(QSize(54, 76));
             m_galleryList->addItem(item);
 
             QNetworkReply* imgReply = m_networkManager->get(QNetworkRequest(url));
-            connect(imgReply, &QNetworkReply::finished, this, [this, imgReply, item]() {
+            connect(imgReply, &QNetworkReply::finished, this, [this, imgReply, gen, i]() {
                 imgReply->deleteLater();
+                if (m_galleryGeneration != gen) return;
                 if (imgReply->error() == QNetworkReply::NoError) {
                     QPixmap pix;
                     if (pix.loadFromData(imgReply->readAll())) {
-                        item->setIcon(QIcon(pix));
+                        if (i < m_galleryList->count()) {
+                            if (auto* it = m_galleryList->item(i)) {
+                                it->setIcon(QIcon(pix));
+                            }
+                        }
                     }
                 }
             });
@@ -582,7 +591,7 @@ void VideoScraperDialog::onApplyClicked() {
     int row = m_tableResults->currentRow();
     if (row < 0 || row >= m_results.size()) return;
 
-    const auto& res = m_results[row];
+    VideoSearchResult res = m_results[row];
 
     // If TV Show and rename is checked, show RenamePreviewDialog BEFORE doing any disk operations!
     QList<EpisodeInfo> episodes;
@@ -1127,7 +1136,9 @@ VideoScraperDialog::SeasonEpisode VideoScraperDialog::parseSeasonEpisode(const Q
 
 QList<EpisodeInfo> VideoScraperDialog::fetchEpisodesList(const QString& showId) {
     // 1. Try reading from cache first
-    QString cachePath = "/home/dave/.gemini/antigravity/scraper_cache.json";
+    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(cacheDir);
+    QString cachePath = QDir(cacheDir).filePath("scraper_cache.json");
     QFile cacheFile(cachePath);
     QJsonObject cacheObj;
     if (cacheFile.open(QIODevice::ReadOnly)) {
@@ -1487,7 +1498,6 @@ bool VideoScraperDialog::processTVShowEpisodes(const QString& targetFolder, cons
                 }
             }
 
-            int renamedCount = 0;
             QStringList failedRenames;
 
             for (const auto& task : confirmed) {
@@ -1505,7 +1515,6 @@ bool VideoScraperDialog::processTVShowEpisodes(const QString& targetFolder, cons
                         QString tempPath = task.oldPath + ".tmp_rename_" + QString::number(QDateTime::currentMSecsSinceEpoch());
                         if (QFile::rename(task.oldPath, tempPath) && QFile::rename(tempPath, finalDestPath)) {
                             QFile(finalDestPath).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
-                            renamedCount++;
                         } else {
                             if (QFile::exists(tempPath)) QFile::rename(tempPath, task.oldPath);
                             failedRenames.append(QString("%1 -> %2 (Error: Case Rename Failed)")
@@ -1515,7 +1524,6 @@ bool VideoScraperDialog::processTVShowEpisodes(const QString& targetFolder, cons
                     } else if (!destExists) {
                         if (QFile::rename(task.oldPath, finalDestPath)) {
                             QFile(finalDestPath).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
-                            renamedCount++;
                         } else {
                             failedRenames.append(QString("%1 -> %2 (Error: %3)")
                                 .arg(QFileInfo(task.oldPath).fileName())
@@ -1730,8 +1738,9 @@ void RenamePreviewDialog::onSeasonFoldersToggled(bool /*checked*/) {
 
 QList<FileRenameTask> RenamePreviewDialog::selectedTasks() const {
     QList<FileRenameTask> selected;
-    for (int i = 0; i < m_table->rowCount(); ++i) {
-        if (m_table->item(i, 0)->checkState() == Qt::Checked) {
+    for (int i = 0; i < m_table->rowCount() && i < m_tasks.size(); ++i) {
+        QTableWidgetItem* it = m_table->item(i, 0);
+        if (it && it->checkState() == Qt::Checked) {
             selected.append(m_tasks[i]);
         }
     }

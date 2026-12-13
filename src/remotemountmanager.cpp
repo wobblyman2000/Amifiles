@@ -77,7 +77,7 @@ void RemoteMountManager::refreshList() {
     QStyle* style = QApplication::style();
 
     for (const auto& m : mounts) {
-        QListWidgetItem* item = new QListWidgetItem(m_mountsList);
+        QListWidgetItem* item = new QListWidgetItem();
         QString displayType = m.type;
         if (m.type.startsWith("ISO|")) {
             QStringList parts = m.type.split('|');
@@ -128,6 +128,7 @@ void RemoteMountManager::onUnmountClicked() {
         QCoreApplication::processEvents();
     }
 
+    bool unmounted = false;
     QList<ActiveMount> mounts = getActiveMounts();
     for (const auto& m : mounts) {
         if (m.path == path) {
@@ -135,8 +136,9 @@ void RemoteMountManager::onUnmountClicked() {
                 QStringList parts = m.type.split('|');
                 if (parts.size() >= 2) {
                     QString loopDev = parts[1];
-                    QProcess::execute("udisksctl", {"unmount", "-b", loopDev});
-                    QProcess::execute("udisksctl", {"loop-delete", "-b", loopDev});
+                    int rc1 = QProcess::execute("udisksctl", {"unmount", "-b", loopDev});
+                    int rc2 = QProcess::execute("udisksctl", {"loop-delete", "-b", loopDev});
+                    unmounted = (rc1 == 0 || rc2 == 0);
                 }
             } else if (m.type.startsWith("VHD_LOOP|")) {
                 QStringList parts = m.type.split('|');
@@ -146,14 +148,16 @@ void RemoteMountManager::onUnmountClicked() {
                     if (QFile::exists(loopDev + "p1")) {
                         deviceToMount = loopDev + "p1";
                     }
-                    QProcess::execute("udisksctl", {"unmount", "-b", deviceToMount});
-                    QProcess::execute("udisksctl", {"unmount", "-b", loopDev});
-                    QProcess::execute("udisksctl", {"loop-delete", "-b", loopDev});
+                    int rc1 = QProcess::execute("udisksctl", {"unmount", "-b", deviceToMount});
+                    int rc2 = QProcess::execute("udisksctl", {"unmount", "-b", loopDev});
+                    int rc3 = QProcess::execute("udisksctl", {"loop-delete", "-b", loopDev});
+                    unmounted = (rc1 == 0 || rc2 == 0 || rc3 == 0);
                 }
             } else if (m.type.startsWith("VHD_GUEST|")) {
-                QProcess::execute("guestunmount", {path});
-                QProcess::execute("fusermount", {"-u", path});
-                QDir().rmdir(path);
+                int rc1 = QProcess::execute("guestunmount", {path});
+                int rc2 = (rc1 != 0) ? QProcess::execute("fusermount", {"-u", path}) : 0;
+                unmounted = (rc1 == 0 || rc2 == 0);
+                if (unmounted) QDir().rmdir(path);
             } else {
                 QProcess proc;
                 if (path.startsWith("/run/user/") && path.contains("/gvfs/")) {
@@ -161,26 +165,36 @@ void RemoteMountManager::onUnmountClicked() {
                 } else {
                     proc.start("fusermount", {"-u", "-z", path});
                 }
-                if (!proc.waitForFinished() || proc.exitCode() != 0) {
+                if (proc.waitForFinished(10000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+                    unmounted = true;
+                } else {
                     QProcess fallback;
                     if (path.startsWith("/run/user/") && path.contains("/gvfs/")) {
                         fallback.start("gio", {"mount", "-u", path});
                     } else {
                         fallback.start("fusermount", {"-u", path});
                     }
-                    if (!fallback.waitForFinished() || fallback.exitCode() != 0) {
+                    if (fallback.waitForFinished(10000) && fallback.exitStatus() == QProcess::NormalExit && fallback.exitCode() == 0) {
+                        unmounted = true;
+                    } else {
                         QProcess fallbackUmount;
                         fallbackUmount.start("umount", {"-l", path});
-                        fallbackUmount.waitForFinished();
+                        unmounted = fallbackUmount.waitForFinished(10000) && fallbackUmount.exitStatus() == QProcess::NormalExit && fallbackUmount.exitCode() == 0;
                     }
                 }
             }
-            removeActiveMount(path);
+            if (unmounted) {
+                removeActiveMount(path);
+            }
             break;
         }
     }
 
-    QMessageBox::information(this, "Unmount VFS", "Unmount command triggered successfully!");
+    if (unmounted) {
+        QMessageBox::information(this, "Unmount VFS", "Mount unmounted successfully!");
+    } else {
+        QMessageBox::warning(this, "Unmount Failed", "Failed to unmount the selected volume. It may still be busy.");
+    }
     refreshList();
 }
 

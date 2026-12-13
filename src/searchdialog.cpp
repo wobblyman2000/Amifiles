@@ -43,8 +43,8 @@ void AdvancedSearchWorker::doSearch() {
         QFileInfo info = it.fileInfo();
         QString name = info.fileName();
 
-        // 1. Name Match (if query is not empty)
-        if (!m_query.isEmpty()) {
+        // 1. Name Match (when not searching inside file content)
+        if (!m_query.isEmpty() && !m_searchInside) {
             bool isMatch = false;
             if (m_matchType == 0) { // Substring
                 isMatch = name.contains(m_query, m_caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive);

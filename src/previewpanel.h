@@ -44,12 +44,13 @@ protected:
     QList<Chapter> m_chapters;
 protected:
     void mousePressEvent(class QMouseEvent* event) override {
-        if (event->button() == Qt::LeftButton) {
-            double fraction = double(event->pos().x()) / double(width());
-            int val = minimum() + fraction * (maximum() - minimum());
+        if (event->button() == Qt::LeftButton && width() > 0) {
+            double fraction = qBound(0.0, double(event->pos().x()) / double(width()), 1.0);
+            int val = minimum() + qRound(fraction * (maximum() - minimum()));
             setValue(val);
             emit sliderMoved(val);
             event->accept();
+            return;
         }
         QSlider::mousePressEvent(event);
     }

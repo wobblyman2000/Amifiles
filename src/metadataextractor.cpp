@@ -52,18 +52,18 @@ static void parseExif(const QByteArray& exifData, QString& cameraModel, QString&
     quint16 magic = read16(exifData.constData() + 2, intel);
     if (magic != 0x002A) return;
     
+    const quint64 totalSize = static_cast<quint64>(exifData.size());
     quint32 ifdOffset = read32(exifData.constData() + 4, intel);
-    if (ifdOffset + 2 > (quint32)exifData.size()) return;
+    if (ifdOffset > totalSize || totalSize - ifdOffset < 2) return;
     
     quint16 numEntries = read16(exifData.constData() + ifdOffset, intel);
-    quint32 entryOffset = ifdOffset + 2;
+    quint64 entryOffset = static_cast<quint64>(ifdOffset) + 2;
     
     for (int i = 0; i < numEntries; ++i) {
-        if (entryOffset + 12 > (quint32)exifData.size()) break;
+        if (entryOffset > totalSize || totalSize - entryOffset < 12) break;
         
         const char* entry = exifData.constData() + entryOffset;
         quint16 tag = read16(entry, intel);
-        quint16 type = read16(entry + 2, intel);
         quint32 count = read32(entry + 4, intel);
         quint32 valOffset = read32(entry + 8, intel);
         
@@ -72,7 +72,7 @@ static void parseExif(const QByteArray& exifData, QString& cameraModel, QString&
             if (count <= 4) {
                 valData = QByteArray(entry + 8, count);
             } else {
-                if (valOffset + count <= (quint32)exifData.size()) {
+                if (valOffset <= totalSize && count <= totalSize - valOffset) {
                     valData = exifData.mid(valOffset, count);
                 }
             }
@@ -438,15 +438,18 @@ static void parseFlacMetadata(const QString& filePath, FileMetadata& meta) {
         if (payload.size() != length) break;
 
         if (blockType == 4) { // VORBIS_COMMENT
-            int offset = 0;
-            if (offset + 4 > length) break;
+            const quint64 payloadLen = static_cast<quint64>(payload.size());
+            quint64 offset = 0;
+            if (payloadLen < 4) break;
             
             quint32 vendorLen = (unsigned char)payload[offset] |
                                 ((unsigned char)payload[offset+1] << 8) |
                                 ((unsigned char)payload[offset+2] << 16) |
                                 ((unsigned char)payload[offset+3] << 24);
-            offset += 4 + vendorLen;
-            if (offset + 4 > length) break;
+            offset += 4;
+            if (vendorLen > payloadLen - offset) break;
+            offset += vendorLen;
+            if (payloadLen - offset < 4) break;
 
             quint32 numComments = (unsigned char)payload[offset] |
                                   ((unsigned char)payload[offset+1] << 8) |
@@ -455,15 +458,15 @@ static void parseFlacMetadata(const QString& filePath, FileMetadata& meta) {
             offset += 4;
 
             for (quint32 i = 0; i < numComments; ++i) {
-                if (offset + 4 > length) break;
+                if (payloadLen - offset < 4) break;
                 quint32 commentLen = (unsigned char)payload[offset] |
                                      ((unsigned char)payload[offset+1] << 8) |
                                      ((unsigned char)payload[offset+2] << 16) |
                                      ((unsigned char)payload[offset+3] << 24);
                 offset += 4;
 
-                if (offset + commentLen > (quint32)length) break;
-                QString commentStr = QString::fromUtf8(payload.constData() + offset, commentLen);
+                if (commentLen > payloadLen - offset) break;
+                QString commentStr = QString::fromUtf8(payload.constData() + offset, static_cast<qsizetype>(commentLen));
                 offset += commentLen;
 
                 int eqIdx = commentStr.indexOf('=');
@@ -554,7 +557,7 @@ void MetadataExtractor::extractAudioInfo(const QString& filePath, FileMetadata& 
                                 (unsigned char)frameHeader[7];
                 }
 
-                if (frameSize <= 0 || offset + 10 + frameSize > tagData.size()) {
+                if (frameSize <= 0 || offset + 10 > tagData.size() || frameSize > tagData.size() - (offset + 10)) {
                     break;
                 }
 

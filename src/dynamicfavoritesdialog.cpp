@@ -78,11 +78,13 @@ void DynamicFavoritesDialog::populateTable() {
         typeCombo->addItem("Wildcard Path", "Wildcard");
         typeCombo->addItem("Folder Tag", "Tag");
         typeCombo->addItem("Recently Active (Hours)", "Recent");
+        typeCombo->addItem("Smart Collection", "Smart");
         typeCombo->setStyleSheet("QComboBox { background-color: #11111b; color: #cdd6f4; border: 1px solid #313244; }");
         
         int typeIdx = 0;
         if (r.ruleType == "Tag") typeIdx = 1;
         else if (r.ruleType == "Recent") typeIdx = 2;
+        else if (r.ruleType == "Smart") typeIdx = 3;
         typeCombo->setCurrentIndex(typeIdx);
         m_table->setCellWidget(i, 1, typeCombo);
 
@@ -96,6 +98,7 @@ void DynamicFavoritesDialog::populateTable() {
             if (type == "Wildcard") valEdit->setPlaceholderText("e.g. /home/dave/projects/*");
             else if (type == "Tag") valEdit->setPlaceholderText("e.g. Work");
             else if (type == "Recent") valEdit->setPlaceholderText("e.g. 24 (for last 24h)");
+            else if (type == "Smart") valEdit->setPlaceholderText("JSON Smart Collection query");
         };
         connect(typeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, updatePlaceholder);
         updatePlaceholder();
@@ -104,7 +107,22 @@ void DynamicFavoritesDialog::populateTable() {
     }
 }
 
+static void syncDynamicRulesFromTable(QTableWidget* table, QList<DynamicFavoriteRule>& rules) {
+    rules.clear();
+    for (int i = 0; i < table->rowCount(); ++i) {
+        DynamicFavoriteRule r;
+        QLineEdit* nameEdit = qobject_cast<QLineEdit*>(table->cellWidget(i, 0));
+        QComboBox* typeCombo = qobject_cast<QComboBox*>(table->cellWidget(i, 1));
+        QLineEdit* valEdit = qobject_cast<QLineEdit*>(table->cellWidget(i, 2));
+        r.name = nameEdit ? nameEdit->text().trimmed() : "Rule";
+        r.ruleType = typeCombo ? typeCombo->currentData().toString() : "Wildcard";
+        r.value = valEdit ? valEdit->text().trimmed() : "";
+        rules.append(r);
+    }
+}
+
 void DynamicFavoritesDialog::onAddRule() {
+    syncDynamicRulesFromTable(m_table, m_rules);
     DynamicFavoriteRule r;
     r.name = "New Rule";
     r.ruleType = "Wildcard";
@@ -114,6 +132,7 @@ void DynamicFavoritesDialog::onAddRule() {
 }
 
 void DynamicFavoritesDialog::onDeleteRule() {
+    syncDynamicRulesFromTable(m_table, m_rules);
     int row = m_table->currentRow();
     if (row < 0 || row >= m_rules.size()) {
         QMessageBox::warning(this, "No Selection", "Please click a row to delete.");

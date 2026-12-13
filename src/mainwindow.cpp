@@ -168,7 +168,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     // Load drives menu & toolbar visibility from settings
     QSettings settings("Amifiles", "Amifiles");
-    settings.setValue("preferences/enable_smart_home", true); // Reset/ensure smart home dashboard is enabled on launch
     bool dualPaneVisible = settings.value("preferences/dual_pane", true).toBool();
     m_actToggleDualPane->setChecked(dualPaneVisible);
     m_isDualPane = dualPaneVisible;
@@ -751,9 +750,9 @@ void MainWindow::setupActions() {
     connect(m_actTogglePreview, &QAction::toggled, this, &MainWindow::onTogglePreview);
 
     m_actToggleInspector = new QAction("🔍 Inspector & POSIX Permissions", this);
-    m_actToggleInspector->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_I), QKeySequence(Qt::Key_F11) });
-    m_actToggleInspector->setToolTip("Toggle file inspector & POSIX permissions (Ctrl+I / F11)");
-    m_actToggleInspector->setStatusTip("Toggle file inspector & POSIX permissions (Ctrl+I / F11)");
+    m_actToggleInspector->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
+    m_actToggleInspector->setToolTip("Toggle file inspector & POSIX permissions (Ctrl+I)");
+    m_actToggleInspector->setStatusTip("Toggle file inspector & POSIX permissions (Ctrl+I)");
     connect(m_actToggleInspector, &QAction::triggered, this, [this]() {
         executeInternalCommand("ToggleInspector");
     });
@@ -765,9 +764,9 @@ void MainWindow::setupActions() {
     connect(m_actCommandPalette, &QAction::triggered, this, &MainWindow::onCommandPaletteAction);
 
     m_actScreenGrab = new QAction("Screen Grab Tool...", this);
-    m_actScreenGrab->setShortcut(QKeySequence("Ctrl+Shift+S"));
-    m_actScreenGrab->setToolTip("Capture full screen, active window, or customized region snippet");
-    m_actScreenGrab->setStatusTip("Capture full screen, active window, or customized region snippet");
+    m_actScreenGrab->setShortcut(QKeySequence("Ctrl+Shift+G"));
+    m_actScreenGrab->setToolTip("Capture full screen, active window, or customized region snippet (Ctrl+Shift+G)");
+    m_actScreenGrab->setStatusTip("Capture full screen, active window, or customized region snippet (Ctrl+Shift+G)");
     connect(m_actScreenGrab, &QAction::triggered, this, &MainWindow::onScreenGrabAction);
 
     m_actAdvancedTagEditor = new QAction("Advanced Music Tag Editor...", this);
@@ -2066,7 +2065,7 @@ void MainWindow::updateDrivesList() {
     QStyle* style = QApplication::style();
 
     // 1. Add static "Refresh Drives" action
-    QAction* actRefresh = new QAction(style->standardIcon(QStyle::SP_BrowserReload), "Refresh Drives", this);
+    QAction* actRefresh = new QAction(style->standardIcon(QStyle::SP_BrowserReload), "Refresh Drives", m_menuDrives);
     connect(actRefresh, &QAction::triggered, this, &MainWindow::updateDrivesList);
     m_menuDrives->addAction(actRefresh);
     m_tbDrives->addAction(actRefresh);
@@ -2886,12 +2885,17 @@ void MainWindow::onCustomButtonClicked() {
     QString script = act->property("script").toString().trimmed();
     if (script.isEmpty()) return;
 
-    if (script.startsWith("@internal:") || script.startsWith("app.") || script.contains(";") || script.contains("&&") ||
-        script.startsWith("Toggle") || script.startsWith("Save") || script.startsWith("Load") || script.startsWith("Manage")) {
+    auto isInternalCmd = [](const QString& s) {
+        return s.startsWith("@internal:") || s.startsWith("app.") ||
+               s.startsWith("Toggle") || s.startsWith("Save") ||
+               s.startsWith("Load") || s.startsWith("Manage");
+    };
+    if (isInternalCmd(script)) {
         executeInternalCommand(script);
         return;
     }
 
+    const QString actText = act->text();
     QProcess* process = new QProcess(this);
     process->setWorkingDirectory(m_activePanel->currentPath());
 
@@ -2906,10 +2910,10 @@ void MainWindow::onCustomButtonClicked() {
     }
     process->setProcessEnvironment(env);
 
-    statusBar()->showMessage(QString("Executing '%1'...").arg(act->text()), 3000);
+    statusBar()->showMessage(QString("Executing '%1'...").arg(actText), 3000);
 
     if (m_consolePanel) {
-        m_consolePanel->appendSystem(QString("=== Running Command: %1 ===").arg(act->text()));
+        m_consolePanel->appendSystem(QString("=== Running Command: %1 ===").arg(actText));
         m_consolePanel->appendSystem(QString("Working Directory: %1").arg(m_activePanel->currentPath()));
     }
 
@@ -2925,34 +2929,50 @@ void MainWindow::onCustomButtonClicked() {
         }
     });
 
+    auto shellQuote = [](QString val) {
+        val.replace('\'', "'\\''");
+        return "'" + val + "'";
+    };
+
     QString commandStr = script;
     QString activeDir = m_activePanel ? m_activePanel->currentPath() : "";
     FilePanel* destPanel = (m_activePanel == leftPanel()) ? rightPanel() : leftPanel();
     QString destDir = destPanel ? destPanel->currentPath() : "";
     QString firstSelected = selected.isEmpty() ? "" : selected.first();
 
-    commandStr.replace("{filepath}", firstSelected);
-    commandStr.replace("{dir}", activeDir);
-    commandStr.replace("{dest}", destDir);
+    commandStr.replace("\"{filepath}\"", shellQuote(firstSelected));
+    commandStr.replace("{filepath}", shellQuote(firstSelected));
+    commandStr.replace("\"{dir}\"", shellQuote(activeDir));
+    commandStr.replace("{dir}", shellQuote(activeDir));
+    commandStr.replace("\"{dest}\"", shellQuote(destDir));
+    commandStr.replace("{dest}", shellQuote(destDir));
 
-    // Execute in bash shell environment
-    process->start("bash", {"-c", commandStr});
-    
-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, process, act](int exitCode, QProcess::ExitStatus status) {
+    connect(process, &QProcess::errorOccurred, this, [this, process, actText](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            statusBar()->showMessage(QString("Command '%1' failed to start!").arg(actText), 4000);
+            if (m_consolePanel) m_consolePanel->appendError("Command failed to start.");
+            process->deleteLater();
+        }
+    });
+
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, process, actText](int exitCode, QProcess::ExitStatus status) {
         if (status == QProcess::CrashExit) {
-            statusBar()->showMessage(QString("Command '%1' crashed!").arg(act->text()), 4000);
+            statusBar()->showMessage(QString("Command '%1' crashed!").arg(actText), 4000);
             if (m_consolePanel) m_consolePanel->appendError("Command crashed!");
         } else if (exitCode != 0) {
-            statusBar()->showMessage(QString("Command '%1' returned exit code %2").arg(act->text()).arg(exitCode), 4000);
+            statusBar()->showMessage(QString("Command '%1' returned exit code %2").arg(actText).arg(exitCode), 4000);
             if (m_consolePanel) m_consolePanel->appendError(QString("Command finished with exit code: %1").arg(exitCode));
         } else {
-            statusBar()->showMessage(QString("Command '%1' completed successfully.").arg(act->text()), 3000);
+            statusBar()->showMessage(QString("Command '%1' completed successfully.").arg(actText), 3000);
             if (m_consolePanel) m_consolePanel->appendSystem("Command finished successfully.");
             if (leftPanel()) leftPanel()->refresh();
             if (rightPanel()) rightPanel()->refresh();
         }
         process->deleteLater();
     });
+
+    // Execute in bash shell environment
+    process->start("bash", {"-c", commandStr});
 }
 
 void MainWindow::onCustomToolBarContextMenu(const QPoint& pos) {
@@ -3366,7 +3386,7 @@ void MainWindow::refreshRecentsSidebar() {
             folderName = path;
         }
 
-        QListWidgetItem* item = new QListWidgetItem(m_recentsSidebar);
+        QListWidgetItem* item = new QListWidgetItem();
         item->setText(folderName);
         item->setToolTip(path);
         item->setData(Qt::UserRole, path);
@@ -3413,7 +3433,7 @@ void MainWindow::refreshFavoritesSidebar() {
             folderName = path;
         }
 
-        QListWidgetItem* item = new QListWidgetItem(m_favoritesSidebar);
+        QListWidgetItem* item = new QListWidgetItem();
         item->setText(folderName);
         item->setToolTip(path);
         item->setData(Qt::UserRole, path);
@@ -3423,7 +3443,7 @@ void MainWindow::refreshFavoritesSidebar() {
 
     QStringList dynamicPaths = FavoritesManager::instance().getEvaluatedDynamicPaths();
     if (!dynamicPaths.isEmpty()) {
-        QListWidgetItem* separatorItem = new QListWidgetItem(m_favoritesSidebar);
+        QListWidgetItem* separatorItem = new QListWidgetItem();
         separatorItem->setText("── Dynamic Bookmarks ──");
         separatorItem->setFlags(Qt::NoItemFlags);
         separatorItem->setTextAlignment(Qt::AlignCenter);
@@ -3437,7 +3457,7 @@ void MainWindow::refreshFavoritesSidebar() {
                 folderName = path;
             }
 
-            QListWidgetItem* item = new QListWidgetItem(m_favoritesSidebar);
+            QListWidgetItem* item = new QListWidgetItem();
             item->setText(folderName);
             item->setToolTip(path);
             item->setData(Qt::UserRole, path);
@@ -3448,7 +3468,7 @@ void MainWindow::refreshFavoritesSidebar() {
 
     QList<DynamicFavoriteRule> smartRules = FavoritesManager::instance().getDynamicRules();
     if (!smartRules.isEmpty()) {
-        QListWidgetItem* separatorItem = new QListWidgetItem(m_favoritesSidebar);
+        QListWidgetItem* separatorItem = new QListWidgetItem();
         separatorItem->setText("── Smart Virtual Folders ──");
         separatorItem->setFlags(Qt::NoItemFlags);
         separatorItem->setTextAlignment(Qt::AlignCenter);
@@ -3456,7 +3476,7 @@ void MainWindow::refreshFavoritesSidebar() {
         m_favoritesSidebar->addItem(separatorItem);
 
         for (const auto& rule : smartRules) {
-            QListWidgetItem* item = new QListWidgetItem(m_favoritesSidebar);
+            QListWidgetItem* item = new QListWidgetItem();
             item->setText(rule.name);
             item->setToolTip(QString("Smart dynamic query: %1 (%2)").arg(rule.ruleType).arg(rule.value));
             item->setData(Qt::UserRole, "smart://" + rule.name);
@@ -4042,7 +4062,7 @@ void MainWindow::refreshTagsSidebar() {
 
     QStringList allTags = TagManager::instance().getAllTags();
     for (const QString& tag : allTags) {
-        QListWidgetItem* item = new QListWidgetItem(m_tagsSidebar);
+        QListWidgetItem* item = new QListWidgetItem();
         item->setText(tag);
         item->setIcon(QApplication::style()->standardIcon(QStyle::SP_DirLinkIcon));
         m_tagsSidebar->addItem(item);
@@ -5150,7 +5170,6 @@ void MainWindow::applyFolderRules(const QString& path, FilePanel* callingPanel) 
         if (foundMatch) {
             if (!matchedRule.linkedProfile.isEmpty() && matchedRule.linkedProfile != matchedRule.name) {
                 FolderLayoutRule inheritedRule = matchedRule;
-                bool foundInherited = false;
                 for (const auto& r : m_folderRules) {
                     if (r.name == matchedRule.linkedProfile) {
                         inheritedRule = r;
@@ -5158,7 +5177,6 @@ void MainWindow::applyFolderRules(const QString& path, FilePanel* callingPanel) 
                         inheritedRule.ruleType = matchedRule.ruleType;
                         inheritedRule.value = matchedRule.value;
                         inheritedRule.autoApply = matchedRule.autoApply;
-                        foundInherited = true;
                         break;
                     }
                 }
@@ -6103,11 +6121,11 @@ void MainWindow::onPreferencesAction() {
         if (m_actToggleHorizontalSplit) m_actToggleHorizontalSplit->setChecked(horizontalSplit);
         onToggleHorizontalSplit(horizontalSplit);
         
-        bool toolbarVisible = settings.value("layout/drives_toolbar_visible", true).toBool();
+        bool toolbarVisible = settings.value("drives/toolbar_visible", true).toBool();
         if (m_actToggleDrivesToolbar) m_actToggleDrivesToolbar->setChecked(toolbarVisible);
         if (m_tbDrives) m_tbDrives->setVisible(toolbarVisible);
         
-        bool menuDrivesVisible = settings.value("layout/drives_menu_visible", true).toBool();
+        bool menuDrivesVisible = settings.value("drives/menu_visible", true).toBool();
         if (m_menuDrives && m_menuDrives->menuAction()) {
             m_menuDrives->menuAction()->setVisible(menuDrivesVisible);
         }
@@ -6163,7 +6181,7 @@ void MainWindow::onPreferencesAction() {
 
 void MainWindow::onMediaPreferences() {
     PreferencesDialog dlg(this);
-    dlg.setCurrentPage(3); // Media page index
+    dlg.setCurrentPage(4); // Media page index
     connect(&dlg, &PreferencesDialog::preferencesChanged, this, [this]() {
         updateWidgetStylesheets();
         loadKeybindings();
@@ -6174,11 +6192,11 @@ void MainWindow::onMediaPreferences() {
         if (m_actToggleHorizontalSplit) m_actToggleHorizontalSplit->setChecked(horizontalSplit);
         onToggleHorizontalSplit(horizontalSplit);
         
-        bool toolbarVisible = settings.value("layout/drives_toolbar_visible", true).toBool();
+        bool toolbarVisible = settings.value("drives/toolbar_visible", true).toBool();
         if (m_actToggleDrivesToolbar) m_actToggleDrivesToolbar->setChecked(toolbarVisible);
         if (m_tbDrives) m_tbDrives->setVisible(toolbarVisible);
         
-        bool menuDrivesVisible = settings.value("layout/drives_menu_visible", true).toBool();
+        bool menuDrivesVisible = settings.value("drives/menu_visible", true).toBool();
         if (m_menuDrives && m_menuDrives->menuAction()) {
             m_menuDrives->menuAction()->setVisible(menuDrivesVisible);
         }
@@ -6426,7 +6444,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                 int sourceIdx = mimeObj["source_index"].toInt();
 
                 QString targetTbId = tb->objectName();
-                QAction* actionAtPos = tb->actionAt(de->pos());
+                QAction* actionAtPos = tb->actionAt(de->position().toPoint());
                 int targetIdx = actionAtPos ? tb->actions().indexOf(actionAtPos) : tb->actions().size();
 
                 handleToolbarDrop(sourceTbId, sourceIdx, targetTbId, targetIdx, type, actId, name, icon, command, isDynamicDrive);
@@ -6892,19 +6910,28 @@ void MainWindow::executeCustomCommand(const QString& commandOrPath) {
     QString firstSelected = curSelected.isEmpty() ? "" : curSelected.first();
     QString firstSelectedName = firstSelected.isEmpty() ? "" : QFileInfo(firstSelected).fileName();
     
+    auto shellQuote = [](QString val) {
+        val.replace('\'', "'\\''");
+        return "'" + val + "'";
+    };
+
     QStringList quotedFiles;
     QStringList quotedNames;
     for (const QString& path : curSelected) {
-        quotedFiles.append("\"" + path + "\"");
-        quotedNames.append("\"" + QFileInfo(path).fileName() + "\"");
+        quotedFiles.append(shellQuote(path));
+        quotedNames.append(shellQuote(QFileInfo(path).fileName()));
     }
-    
-    script.replace("{file}", firstSelected.isEmpty() ? "" : "\"" + firstSelected + "\"");
+
+    script.replace("\"{file}\"", firstSelected.isEmpty() ? "''" : shellQuote(firstSelected));
+    script.replace("{file}", firstSelected.isEmpty() ? "''" : shellQuote(firstSelected));
     script.replace("{files}", quotedFiles.join(" "));
-    script.replace("{name}", firstSelectedName.isEmpty() ? "" : "\"" + firstSelectedName + "\"");
+    script.replace("\"{name}\"", firstSelectedName.isEmpty() ? "''" : shellQuote(firstSelectedName));
+    script.replace("{name}", firstSelectedName.isEmpty() ? "''" : shellQuote(firstSelectedName));
     script.replace("{names}", quotedNames.join(" "));
-    script.replace("{dir}", activeDir);
-    script.replace("{dest}", destDir);
+    script.replace("\"{dir}\"", shellQuote(activeDir));
+    script.replace("{dir}", shellQuote(activeDir));
+    script.replace("\"{dest}\"", shellQuote(destDir));
+    script.replace("{dest}", shellQuote(destDir));
     
     QProcess::startDetached("/bin/bash", QStringList() << "-c" << script);
 }
@@ -7281,6 +7308,8 @@ void MainWindow::loadWorkspacePreset(const QString& name) {
     }
     onToggleDualPane(dual);
 
+    m_activePanel = nullptr;
+
     while (m_leftTabWidget->count() > 0) {
         QWidget* w = m_leftTabWidget->widget(0);
         m_leftTabWidget->removeTab(0);
@@ -7304,6 +7333,9 @@ void MainWindow::loadWorkspacePreset(const QString& name) {
     if (m_rightTabWidget->count() > 0) {
         m_rightTabWidget->setCurrentIndex(qBound(0, rightActive, m_rightTabWidget->count() - 1));
     }
+
+    m_activePanel = leftPanel() ? leftPanel() : rightPanel();
+    updateSiblingLinks();
 
     statusBar()->showMessage(QString("Loaded workspace preset '%1'.").arg(targetName), 4000);
 }
@@ -7629,6 +7661,7 @@ void MainWindow::onPreviewDockContextMenu(const QPoint& pos) {
 
 void MainWindow::onClonePathRequested(const QString& path) {
     FilePanel* senderPanel = qobject_cast<FilePanel*>(sender());
+    if (!senderPanel) senderPanel = m_activePanel;
     if (!senderPanel) return;
 
     FilePanel* targetPanel = nullptr;
@@ -8362,19 +8395,44 @@ void MainWindow::lockVault(int index) {
     QString parentDir = info.absolutePath();
     QString baseName = info.fileName();
     QString tempTar = parentDir + QString("/.vault_temp_%1.tar").arg(QRandomGenerator::global()->generate());
+    QString tempVault = v.vaultPath + QString(".tmp_%1").arg(QRandomGenerator::global()->generate());
 
     QProcess tarProc;
-    tarProc.start("tar", {"-cf", tempTar, "-C", parentDir, baseName});
-    if (tarProc.waitForFinished(10000)) {
+    tarProc.start("tar", {"-cf", tempTar, "-C", parentDir, "--", baseName});
+    bool tarOk = tarProc.waitForFinished(-1) &&
+                 tarProc.exitStatus() == QProcess::NormalExit &&
+                 tarProc.exitCode() == 0 &&
+                 QFileInfo(tempTar).size() > 0;
+
+    if (tarOk) {
         QProcess encProc;
-        encProc.start("openssl", {"enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", tempTar, "-out", v.vaultPath, "-k", v.password});
-        if (encProc.waitForFinished(10000)) {
-            QProcess rmProc;
-            rmProc.start("rm", {"-rf", v.decryptedPath});
-            rmProc.waitForFinished(5000);
+        encProc.start("openssl", {"enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-in", tempTar, "-out", tempVault, "-pass", "stdin"});
+        if (encProc.waitForStarted(5000)) {
+            encProc.write((v.password + "\n").toUtf8());
+            encProc.closeWriteChannel();
+        }
+        bool encOk = encProc.waitForFinished(-1) &&
+                     encProc.exitStatus() == QProcess::NormalExit &&
+                     encProc.exitCode() == 0 &&
+                     QFileInfo(tempVault).size() > 0;
+        if (encOk) {
+            if (QFile::exists(v.vaultPath)) {
+                QFile::remove(v.vaultPath);
+            }
+            if (QFile::rename(tempVault, v.vaultPath)) {
+                if (info.isDir()) {
+                    QDir(v.decryptedPath).removeRecursively();
+                } else {
+                    QFile::remove(v.decryptedPath);
+                }
+            } else {
+                QFile::remove(tempVault);
+            }
+        } else {
+            QFile::remove(tempVault);
         }
     }
-    
+
     if (QFile::exists(tempTar)) {
         QFile::remove(tempTar);
     }

@@ -499,11 +499,14 @@ QString BulkRenameDialog::computeNewName(const QString& filePath, int index) con
 
 void BulkRenameDialog::onUpdatePreview() {
     for (int i = 0; i < m_tablePreview->rowCount(); ++i) {
-        QString originalName = m_tablePreview->item(i, 0)->text();
-        QString fullPath = m_tablePreview->item(i, 0)->data(Qt::UserRole).toString();
+        QTableWidgetItem* itemOrig = m_tablePreview->item(i, 0);
+        QTableWidgetItem* itemNewName = m_tablePreview->item(i, 1);
+        if (!itemOrig || !itemNewName) continue;
+
+        QString originalName = itemOrig->text();
+        QString fullPath = itemOrig->data(Qt::UserRole).toString();
         QString newName = computeNewName(fullPath, i);
         
-        QTableWidgetItem* itemNewName = m_tablePreview->item(i, 1);
         itemNewName->setText(newName);
         
         // Visual indicator: show difference in color if name changes
@@ -522,8 +525,12 @@ void BulkRenameDialog::onApplyRename() {
     int renamedCount = 0;
 
     for (int i = 0; i < m_tablePreview->rowCount(); ++i) {
-        QString oldPath = m_tablePreview->item(i, 0)->data(Qt::UserRole).toString();
-        QString newName = m_tablePreview->item(i, 1)->text();
+        QTableWidgetItem* itemOld = m_tablePreview->item(i, 0);
+        QTableWidgetItem* itemNew = m_tablePreview->item(i, 1);
+        if (!itemOld || !itemNew) continue;
+
+        QString oldPath = itemOld->data(Qt::UserRole).toString();
+        QString newName = itemNew->text();
         QFileInfo oldInfo(oldPath);
         QString newPath = oldInfo.dir().filePath(newName);
 

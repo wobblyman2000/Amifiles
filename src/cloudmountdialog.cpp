@@ -129,7 +129,7 @@ void CloudMountDialog::setupUI() {
     QHBoxLayout* bottom = new QHBoxLayout();
     bottom->addStretch();
     QPushButton* btnClose = new QPushButton("Close", this);
-    connect(btnClose, &QPushButton::clicked, this, &QDialog::accept);
+    connect(btnClose, &QPushButton::clicked, this, &QDialog::reject);
     bottom->addWidget(btnClose);
     mainLayout->addLayout(bottom);
 }
@@ -138,7 +138,7 @@ void CloudMountDialog::refreshRemotes() {
     m_listRemotes->clear();
     QProcess proc;
     proc.start("rclone", {"listremotes"});
-    if (!proc.waitForFinished(5000)) return;
+    if (!proc.waitForFinished(5000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) return;
 
     QString output = QString::fromLocal8Bit(proc.readAllStandardOutput());
     QStringList lines = output.split('\n', Qt::SkipEmptyParts);
@@ -163,9 +163,8 @@ void CloudMountDialog::onCreateRemote() {
     m_lblStatus->setText(QString("Status: Running rclone config create for '%1'...").arg(name));
     QApplication::setOverrideCursor(Qt::WaitCursor);
 
-    // Start asynchronously so we don't freeze if browser auth is required
-    QProcess* proc = new QProcess(this);
-    proc->start("rclone", {"config", "create", name, type});
+    // Start detached so browser OAuth survives dialog close and never leaks QProcess
+    QProcess::startDetached("rclone", {"config", "create", name, type});
     
     QApplication::restoreOverrideCursor();
 
@@ -200,9 +199,9 @@ void CloudMountDialog::onMountRemote() {
     // Mount using daemon mode
     QProcess proc;
     proc.start("rclone", {"mount", remote + ":", mountPath, "--vfs-cache-mode", "writes", "--daemon"});
-    proc.waitForFinished();
+    bool ok = proc.waitForFinished(15000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 
-    if (proc.exitCode() == 0) {
+    if (ok) {
         RemoteMountManager::addActiveMount(remote, mountPath, "CLOUD");
         m_mountedPath = mountPath;
         QMessageBox::information(this, "Success", QString("Cloud connection '%1' mounted successfully to:\n%2").arg(remote).arg(mountPath));
@@ -242,9 +241,11 @@ void CloudMountDialog::onUnmountRemote() {
 
     QProcess proc;
     proc.start("fusermount", {"-u", mountPath});
-    proc.waitForFinished();
+    bool ok = proc.waitForFinished(10000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 
-    if (proc.exitCode() == 0) {
+    if (ok) {
+        RemoteMountManager::removeActiveMount(mountPath);
+        QDir().rmdir(mountPath);
         QMessageBox::information(this, "Success", "Remote storage unmounted successfully.");
         m_lblStatus->setText("Status: Unmount successful.");
         

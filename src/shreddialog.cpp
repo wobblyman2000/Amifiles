@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <unistd.h>
 
 ShredWorker::ShredWorker(const QStringList& paths, QObject* parent)
     : QThread(parent), m_paths(paths) {}
@@ -14,7 +15,7 @@ void ShredWorker::run() {
     QStringList filesList;
     QStringList dirsList;
 
-    // Collect all files and directories recursively
+    // Collect all files and directories recursively (never following symlinks)
     for (const QString& path : m_paths) {
         collectFiles(path, filesList, dirsList);
     }
@@ -30,7 +31,13 @@ void ShredWorker::run() {
         QString filePath = filesList[i];
         emit progress((i * 100) / totalFiles, QFileInfo(filePath).fileName());
 
-        if (shredFile(filePath)) {
+        QFileInfo fi(filePath);
+        if (fi.isSymLink()) {
+            // Only unlink symlinks; never overwrite symlink targets
+            if (QFile::remove(filePath)) {
+                shreddedCount++;
+            }
+        } else if (shredFile(filePath)) {
             shreddedCount++;
         }
     }
@@ -42,6 +49,7 @@ void ShredWorker::run() {
     });
 
     for (const QString& dirPath : dirsList) {
+        if (isInterruptionRequested()) return;
         QDir().rmdir(dirPath);
     }
 
@@ -50,6 +58,10 @@ void ShredWorker::run() {
 
 void ShredWorker::collectFiles(const QString& path, QStringList& filesList, QStringList& dirsList) {
     QFileInfo info(path);
+    if (info.isSymLink()) {
+        filesList.append(path);
+        return;
+    }
     if (info.isFile()) {
         filesList.append(path);
     } else if (info.isDir()) {
@@ -70,41 +82,39 @@ bool ShredWorker::shredFile(const QString& filePath) {
 
     qint64 size = file.size();
     if (size > 0) {
-        // Pass 1: Write all zeros (0x00)
-        file.seek(0);
-        QByteArray zeros(65536, 0x00);
-        qint64 written = 0;
-        while (written < size && !isInterruptionRequested()) {
-            qint64 toWrite = qMin(size - written, static_cast<qint64>(zeros.size()));
-            file.write(zeros.constData(), toWrite);
-            written += toWrite;
-        }
-        file.flush();
+        auto overwritePass = [&](char fillByte, bool useRandom) -> bool {
+            if (!file.seek(0)) return false;
+            QByteArray buf(65536, fillByte);
+            qint64 written = 0;
+            while (written < size) {
+                if (isInterruptionRequested()) return false;
+                qint64 toWrite = qMin(size - written, static_cast<qint64>(buf.size()));
+                if (useRandom) {
+                    QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(buf.data()), buf.size() / 4);
+                }
+                qint64 w = file.write(buf.constData(), toWrite);
+                if (w != toWrite) return false;
+                written += w;
+            }
+            if (!file.flush()) return false;
+            if (file.handle() != -1) {
+                ::fsync(file.handle());
+            }
+            return true;
+        };
 
-        // Pass 2: Write all ones (0xFF)
-        file.seek(0);
-        QByteArray ones(65536, 0xFF);
-        written = 0;
-        while (written < size && !isInterruptionRequested()) {
-            qint64 toWrite = qMin(size - written, static_cast<qint64>(ones.size()));
-            file.write(ones.constData(), toWrite);
-            written += toWrite;
+        // Pass 1: Zeros, Pass 2: Ones, Pass 3: Cryptographic Random
+        if (!overwritePass(0x00, false) ||
+            !overwritePass(static_cast<char>(0xFF), false) ||
+            !overwritePass(0x00, true)) {
+            file.close();
+            return false;
         }
-        file.flush();
+    }
 
-        // Pass 3: Write random bytes
-        file.seek(0);
-        QByteArray randomBytes(65536, 0x00);
-        for (int i = 0; i < randomBytes.size(); ++i) {
-            randomBytes[i] = static_cast<char>(QRandomGenerator::global()->bounded(256));
-        }
-        written = 0;
-        while (written < size && !isInterruptionRequested()) {
-            qint64 toWrite = qMin(size - written, static_cast<qint64>(randomBytes.size()));
-            file.write(randomBytes.constData(), toWrite);
-            written += toWrite;
-        }
-        file.flush();
+    if (isInterruptionRequested()) {
+        file.close();
+        return false;
     }
 
     file.resize(0);

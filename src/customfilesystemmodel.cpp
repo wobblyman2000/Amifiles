@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QThreadPool>
 #include <QCryptographicHash>
+#include <QPointer>
 #include <QDir>
 #include <cmath>
 
@@ -43,30 +44,36 @@ public:
     void run() override {
         QFile file(m_filePath);
         if (!file.open(QIODevice::ReadOnly)) {
-            QMetaObject::invokeMethod(m_model, "onChecksumGenerated",
-                                      Qt::QueuedConnection,
-                                      Q_ARG(QString, m_filePath),
-                                      Q_ARG(QString, "Error"));
+            if (m_model) {
+                QMetaObject::invokeMethod(m_model.data(), "onChecksumGenerated",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(QString, m_filePath),
+                                          Q_ARG(QString, "Error"));
+            }
             return;
         }
         
         QCryptographicHash hash(QCryptographicHash::Md5);
         if (hash.addData(&file)) {
             QString result = hash.result().toHex().toUpper();
-            QMetaObject::invokeMethod(m_model, "onChecksumGenerated",
-                                      Qt::QueuedConnection,
-                                      Q_ARG(QString, m_filePath),
-                                      Q_ARG(QString, result));
+            if (m_model) {
+                QMetaObject::invokeMethod(m_model.data(), "onChecksumGenerated",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(QString, m_filePath),
+                                          Q_ARG(QString, result));
+            }
         } else {
-            QMetaObject::invokeMethod(m_model, "onChecksumGenerated",
-                                      Qt::QueuedConnection,
-                                      Q_ARG(QString, m_filePath),
-                                      Q_ARG(QString, "Error"));
+            if (m_model) {
+                QMetaObject::invokeMethod(m_model.data(), "onChecksumGenerated",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(QString, m_filePath),
+                                          Q_ARG(QString, "Error"));
+            }
         }
     }
 private:
     QString m_filePath;
-    CustomFileSystemModel* m_model;
+    QPointer<CustomFileSystemModel> m_model;
 };
 
 CustomFileSystemModel::CustomFileSystemModel(QObject* parent)
@@ -294,7 +301,7 @@ QVariant CustomFileSystemModel::data(const QModelIndex& index, int role) const {
                     QStringList tags = TagManager::instance().getFileTags(filePath);
                     return tags.isEmpty() ? QVariant() : tags.join(", ");
                 } else if (k == "rating") {
-                    int r = TagManager::instance().getFileRating(filePath);
+                    int r = qBound(0, TagManager::instance().getFileRating(filePath), 5);
                     if (r <= 0) return QVariant();
                     return QString(r, QChar(0x2605)) + QString(5 - r, QChar(0x2606));
                 } else if (k == "comment") {
@@ -306,9 +313,9 @@ QVariant CustomFileSystemModel::data(const QModelIndex& index, int role) const {
                 QString val = TagManager::instance().getCustomAttribute(filePath, colDef.key);
                 return val.isEmpty() ? QVariant() : val;
             } else if (colDef.type == "BuiltIn") {
-                if (colDef.key == "Size") return QFileSystemModel::data(index, role);
-                if (colDef.key == "Type") return QFileSystemModel::data(index, role);
-                if (colDef.key == "Date") return QFileSystemModel::data(index, role);
+                if (colDef.key == "Size") return QFileSystemModel::data(index.siblingAtColumn(1), role);
+                if (colDef.key == "Type") return QFileSystemModel::data(index.siblingAtColumn(2), role);
+                if (colDef.key == "Date") return QFileSystemModel::data(index.siblingAtColumn(3), role);
                 if (colDef.key == "Permissions") {
                     FileMetadata meta = getMetadata(filePath);
                     return meta.permissions;

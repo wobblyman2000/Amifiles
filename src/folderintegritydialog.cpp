@@ -150,6 +150,7 @@ void FolderIntegrityWorker::run() {
 
         // Check for new files not in manifest
         for (const QString& diskRel : diskRelPaths) {
+            if (isInterruptionRequested()) return;
             if (!manifestMap.contains(diskRel)) {
                 IntegrityItem item;
                 item.relativePath = diskRel;
@@ -180,9 +181,9 @@ FolderIntegrityDialog::FolderIntegrityDialog(const QString& dirPath, bool autoAu
 
 FolderIntegrityDialog::~FolderIntegrityDialog() {
     if (m_worker && m_worker->isRunning()) {
+        disconnect(m_worker, nullptr, this, nullptr);
         m_worker->requestInterruption();
-        m_worker->quit();
-        m_worker->wait(2000);
+        m_worker->wait();
     }
 }
 

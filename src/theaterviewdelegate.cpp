@@ -291,15 +291,16 @@ void TheaterViewDelegate::startHoverAnimation(const QString& path, QWidget* view
     stopHoverAnimation();
     m_activeHoverPath = path;
     m_hoverFrameIndex = 0;
+    m_hoverView = view;
 
     if (!m_hoverTimer) {
         m_hoverTimer = new QTimer(const_cast<TheaterViewDelegate*>(this));
-        connect(m_hoverTimer, &QTimer::timeout, this, [this, view]() {
+        connect(m_hoverTimer, &QTimer::timeout, this, [this]() {
             if (!m_activeHoverPath.isEmpty() && m_hoverFramesCache.contains(m_activeHoverPath)) {
                 int count = m_hoverFramesCache[m_activeHoverPath].size();
                 if (count > 0) {
                     m_hoverFrameIndex = (m_hoverFrameIndex + 1) % count;
-                    if (view) view->update();
+                    if (m_hoverView) m_hoverView->update();
                 }
             }
         });
@@ -322,15 +323,13 @@ void TheaterViewDelegate::stopHoverAnimation() const {
 
 void TheaterViewDelegate::extractFramesInBackground(const QString& path, QWidget* view) const {
     if (m_hoverLoading.value(path, false)) return;
-    m_hoverLoading[path] = true;
 
-    // Run extraction in a background task or process
+    static const QStringList videoExts = { "mp4", "mkv", "avi", "mov", "webm", "m4v", "wmv", "flv" };
     QString targetFile = path;
     QFileInfo fi(path);
     if (fi.isDir()) {
         // Find first video file
         QDir dir(path);
-        QStringList videoExts = { "mp4", "mkv", "avi", "mov", "webm" };
         QFileInfoList list = dir.entryInfoList(QDir::Files);
         for (const QFileInfo& sub : list) {
             if (videoExts.contains(sub.suffix().toLower())) {
@@ -339,10 +338,13 @@ void TheaterViewDelegate::extractFramesInBackground(const QString& path, QWidget
             }
         }
         if (targetFile == path) {
-            m_hoverLoading[path] = false;
             return;
         }
+    } else if (!videoExts.contains(fi.suffix().toLower())) {
+        return;
     }
+
+    m_hoverLoading[path] = true;
 
     QString tempPrefix = QDir::temp().filePath("amifiles_h_" + QString::number(qHash(path)) + "_");
     QStringList args;
@@ -353,9 +355,15 @@ void TheaterViewDelegate::extractFramesInBackground(const QString& path, QWidget
          << "-y"
          << tempPrefix + "%d.jpg";
 
+    QPointer<QWidget> safeView(view);
     QProcess* proc = new QProcess(const_cast<TheaterViewDelegate*>(this));
-    proc->start("ffmpeg", args);
-    connect(proc, &QProcess::finished, this, [this, path, tempPrefix, view, proc]() {
+    connect(proc, &QProcess::errorOccurred, this, [this, path, proc](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            m_hoverLoading[path] = false;
+            proc->deleteLater();
+        }
+    });
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, path, tempPrefix, safeView, proc]() {
         proc->deleteLater();
         
         QList<QPixmap> frames;
@@ -374,9 +382,10 @@ void TheaterViewDelegate::extractFramesInBackground(const QString& path, QWidget
         if (!frames.isEmpty()) {
             m_hoverFramesCache[path] = frames;
             if (m_activeHoverPath == path) {
-                m_hoverTimer->start(350);
-                if (view) view->update();
+                if (m_hoverTimer) m_hoverTimer->start(350);
+                if (safeView) safeView->update();
             }
         }
     });
+    proc->start("ffmpeg", args);
 }

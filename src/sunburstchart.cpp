@@ -66,6 +66,7 @@ void SunburstChartWidget::paintEvent(QPaintEvent* event) {
 
     QPointF center(width() / 2.0, height() / 2.0);
     double outerRadius = qMin(width(), height()) / 2.0 - 15.0;
+    if (outerRadius <= 0.0) return;
     double innerRadius = outerRadius * 0.45;
 
     if (m_segments.isEmpty()) {
@@ -116,7 +117,7 @@ void SunburstChartWidget::paintEvent(QPaintEvent* event) {
 
     if (m_hoveredIndex != -1 && m_hoveredIndex < m_segments.size()) {
         const auto& seg = m_segments[m_hoveredIndex];
-        double pct = (seg.size * 100.0) / m_totalSize;
+        double pct = (m_totalSize > 0) ? (seg.size * 100.0) / m_totalSize : 0.0;
 
         QFont fTitle = painter.font();
         fTitle.setPointSize(9);
@@ -125,7 +126,7 @@ void SunburstChartWidget::paintEvent(QPaintEvent* event) {
         // Truncate long names inside HUD
         QString name = seg.name;
         if (name.length() > 14) name = name.left(12) + "..";
-        painter.drawText(hudRect.adjusted(5, 10, -5, -innerRadius + 10), Qt::AlignCenter | Qt::ElideRight, name);
+        painter.drawText(hudRect.adjusted(5, 10, -5, -innerRadius + 10), Qt::AlignCenter, name);
 
         QFont fVal = painter.font();
         fVal.setPointSize(8);
@@ -160,6 +161,7 @@ int SunburstChartWidget::getSegmentAt(const QPoint& pos) const {
     double dist = sqrt(dx*dx + dy*dy);
 
     double outerRadius = qMin(width(), height()) / 2.0 - 15.0;
+    if (outerRadius <= 0.0) return -1;
     double innerRadius = outerRadius * 0.45;
 
     if (dist < innerRadius || dist > outerRadius) {

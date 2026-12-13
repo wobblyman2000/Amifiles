@@ -117,8 +117,15 @@ void FileAssociationsDialog::onSave() {
     settings.remove("associations");
     settings.beginGroup("associations");
     for (int r = 0; r < m_table->rowCount(); ++r) {
-        QString ext = m_table->item(r, 0)->text().trimmed().toLower();
-        QString cmd = m_table->item(r, 1)->text().trimmed();
+        QTableWidgetItem* itemExt = m_table->item(r, 0);
+        QTableWidgetItem* itemCmd = m_table->item(r, 1);
+        if (!itemExt || !itemCmd) continue;
+
+        QString ext = itemExt->text().trimmed().toLower();
+        if (ext.startsWith('.')) ext = ext.mid(1);
+        ext.remove('/');
+        ext.remove('\\');
+        QString cmd = itemCmd->text().trimmed();
         if (!ext.isEmpty() && !cmd.isEmpty()) {
             settings.setValue(ext, cmd);
         }
@@ -143,12 +150,14 @@ bool FileAssociationsDialog::launchFile(const QString& filePath) {
 
     if (!cmd.isEmpty()) {
         QString finalCmd = cmd;
-        if (finalCmd.contains("%1")) {
-            finalCmd = finalCmd.arg(filePath);
+        if (finalCmd.contains("\"%1\"")) {
+            finalCmd.replace("\"%1\"", "\"$1\"");
+        } else if (finalCmd.contains("%1")) {
+            finalCmd.replace("%1", "\"$1\"");
         } else {
-            finalCmd += " \"" + filePath + "\"";
+            finalCmd += " \"$1\"";
         }
-        return QProcess::startDetached("/bin/sh", QStringList() << "-c" << finalCmd);
+        return QProcess::startDetached("/bin/sh", QStringList() << "-c" << finalCmd << "--" << filePath);
     }
 
     return QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));

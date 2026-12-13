@@ -353,6 +353,10 @@ bool CopyQueueWorker::copyFileChunked(const QString& src, const QString& dest) {
             return false;
         }
         if (res == ResolveOverwrite) {
+            if (QFileInfo(src).canonicalFilePath() == QFileInfo(actualDest).canonicalFilePath()) {
+                m_currentFileIndex++;
+                return true;
+            }
             QFile::remove(actualDest);
         }
         if (res == ResolveKeepBoth) {
@@ -362,7 +366,10 @@ bool CopyQueueWorker::copyFileChunked(const QString& src, const QString& dest) {
             QString suffix = info.suffix();
             int counter = 1;
             while (QFile::exists(actualDest)) {
-                actualDest = QDir(dir).filePath(QString("%1 (%2).%3").arg(base).arg(counter++).arg(suffix));
+                QString candidate = suffix.isEmpty()
+                    ? QString("%1 (%2)").arg(base).arg(counter++)
+                    : QString("%1 (%2).%3").arg(base).arg(counter++).arg(suffix);
+                actualDest = QDir(dir).filePath(candidate);
             }
         }
     }
@@ -397,9 +404,18 @@ bool CopyQueueWorker::copyFileChunked(const QString& src, const QString& dest) {
         }
 
         qint64 read = srcFile.read(buffer, sizeof(buffer));
-        if (read <= 0) break;
+        if (read < 0) {
+            destFile.close();
+            QFile::remove(actualDest);
+            return false;
+        }
+        if (read == 0) break;
         qint64 written = destFile.write(buffer, read);
-        if (written != read) return false;
+        if (written != read) {
+            destFile.close();
+            QFile::remove(actualDest);
+            return false;
+        }
 
         fileCopied += read;
         m_batchBytesCopied += read;
@@ -421,6 +437,13 @@ bool CopyQueueWorker::copyFileChunked(const QString& src, const QString& dest) {
 
         emit fileProgress(QFileInfo(src).fileName(), fileCopied, fileSize);
         emit batchProgress(m_currentFileIndex, m_totalFileCount, m_batchBytesCopied, m_batchBytesTotal);
+    }
+
+    destFile.flush();
+    destFile.close();
+    if (fileCopied != fileSize) {
+        QFile::remove(actualDest);
+        return false;
     }
 
     m_currentFileIndex++;

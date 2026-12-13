@@ -35,7 +35,7 @@ QVariant SmartFolderModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid()) return QVariant();
 
     QMutexLocker locker(&m_mutex);
-    if (index.row() >= m_files.size()) return QVariant();
+    if (index.row() < 0 || index.row() >= m_files.size()) return QVariant();
 
     const QFileInfo& info = m_files[index.row()];
 
@@ -97,7 +97,9 @@ void SmartFolderModel::onScanFinished(const QList<QFileInfo>& files) {
     emit scanFinished();
 }
 
-SmartScanWorker::SmartScanWorker(const DynamicFavoriteRule& rule) : m_rule(rule) {}
+SmartScanWorker::SmartScanWorker(const DynamicFavoriteRule& rule) : m_rule(rule) {
+    setAutoDelete(true);
+}
 
 void SmartScanWorker::run() {
     QList<QFileInfo> files;

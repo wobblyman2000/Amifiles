@@ -372,18 +372,23 @@ void MetadataCasingDialog::onApply() {
 
         // Write Tags
         if (modified) {
-            tagCount++;
             if (!isDryRun) {
                 QString ext = fi.suffix().toLower();
+                bool ok = false;
                 if (ext == "mp3") {
-                    TagEditorDialog::writeMp3Tags(path, newTitle, newArtist, newAlbum, meta.genre, meta.year,
-                                                 meta.albumArtist, meta.discNumber, false, false, QByteArray(), "image/jpeg",
-                                                 meta.track, meta.trackTotal, meta.discTotal, meta.composer, meta.bpm, meta.comment);
+                    ok = TagEditorDialog::writeMp3Tags(path, newTitle, newArtist, newAlbum, meta.genre, meta.year,
+                                                       meta.albumArtist, meta.discNumber, meta.compilation, false, QByteArray(), "image/jpeg",
+                                                       meta.track, meta.trackTotal, meta.discTotal, meta.composer, meta.bpm, meta.comment,
+                                                       meta.lyrics, meta.customTags);
                 } else if (ext == "flac") {
-                    TagEditorDialog::writeFlacTags(path, newTitle, newArtist, newAlbum, meta.genre, meta.year,
-                                                  meta.albumArtist, meta.discNumber, false,
-                                                  meta.track, meta.trackTotal, meta.discTotal, meta.composer, meta.bpm, meta.comment);
+                    ok = TagEditorDialog::writeFlacTags(path, newTitle, newArtist, newAlbum, meta.genre, meta.year,
+                                                        meta.albumArtist, meta.discNumber, meta.compilation,
+                                                        meta.track, meta.trackTotal, meta.discTotal, meta.composer, meta.bpm, meta.comment,
+                                                        meta.lyrics, meta.customTags);
                 }
+                if (ok) tagCount++;
+            } else {
+                tagCount++;
             }
         }
 
@@ -392,10 +397,14 @@ void MetadataCasingDialog::onApply() {
             QString origName = fi.completeBaseName();
             QString proposedName = computeCasedString(origName, mode, cleanUnder, cleanUrl, cleanSpaces);
             if (origName != proposedName) {
-                renameCount++;
                 if (!isDryRun) {
-                    QString newPath = fi.absolutePath() + "/" + proposedName + "." + fi.suffix();
-                    QFile::rename(path, newPath);
+                    QString newFileName = fi.suffix().isEmpty() ? proposedName : (proposedName + "." + fi.suffix());
+                    QString newPath = fi.absolutePath() + "/" + newFileName;
+                    if (QFile::rename(path, newPath)) {
+                        renameCount++;
+                    }
+                } else {
+                    renameCount++;
                 }
             }
         }

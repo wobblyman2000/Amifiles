@@ -70,13 +70,24 @@ PdfViewerWidget::~PdfViewerWidget() {
     clear();
 }
 
+void PdfViewerWidget::cleanupTempFiles() {
+    if (!m_tempDir.isValid()) return;
+    QDir dir(m_tempDir.path());
+    const QStringList oldPages = dir.entryList({"page-*.png"}, QDir::Files);
+    for (const QString& f : oldPages) {
+        dir.remove(f);
+    }
+}
+
 void PdfViewerWidget::clear() {
     if (m_renderProcess) {
+        m_renderProcess->disconnect(this);
         m_renderProcess->kill();
-        m_renderProcess->waitForFinished();
+        m_renderProcess->waitForFinished(2000);
         delete m_renderProcess;
         m_renderProcess = nullptr;
     }
+    cleanupTempFiles();
     m_pageFiles.clear();
     m_currentPage = 0;
     m_zoomFactor = 1.0;
@@ -100,11 +111,16 @@ void PdfViewerWidget::loadPdf(const QString& filePath) {
 }
 
 void PdfViewerWidget::renderPages() {
+    if (!m_tempDir.isValid()) {
+        m_lblStatusText->setText("Error: Could not create temporary directory for PDF rendering.");
+        m_lblStatusText->setStyleSheet("color: #f38ba8;");
+        return;
+    }
+
     // Check if pdftoppm is installed
     QProcess checkProc;
     checkProc.start("which", {"pdftoppm"});
-    checkProc.waitForFinished();
-    if (checkProc.exitCode() != 0) {
+    if (!checkProc.waitForFinished(3000) || checkProc.exitStatus() != QProcess::NormalExit || checkProc.exitCode() != 0) {
         m_lblStatusText->setText("Error: pdftoppm not found. Please install poppler-utils package.");
         m_lblStatusText->setStyleSheet("color: #f38ba8;");
         return;
@@ -116,9 +132,17 @@ void PdfViewerWidget::renderPages() {
     m_renderProcess = new QProcess(this);
     QString prefix = m_tempDir.path() + "/page";
 
+    connect(m_renderProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            onRenderFinished(-1);
+        }
+    });
+    connect(m_renderProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this](int exitCode, QProcess::ExitStatus status) {
+        onRenderFinished(status == QProcess::NormalExit ? exitCode : -1);
+    });
+
     // Start pdftoppm process to extract all pages as PNG
     m_renderProcess->start("pdftoppm", {"-png", "-r", "130", m_pdfPath, prefix});
-    connect(m_renderProcess, &QProcess::finished, this, &PdfViewerWidget::onRenderFinished);
 }
 
 void PdfViewerWidget::onRenderFinished(int exitCode) {

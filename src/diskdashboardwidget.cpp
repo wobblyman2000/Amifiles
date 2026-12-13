@@ -98,6 +98,7 @@ void DiskDashboardWidget::onScanFinished(const DashboardData& data) {
         m_largestTable->setItem(i, 2, pathItem);
     }
 
+    locker.unlock();
     emit scanFinished();
     update();
 }
@@ -177,7 +178,6 @@ void DiskDashboardWidget::drawDonutChart(QPainter& painter, const QRect& rect) {
         int ly = colY + (legendIdx / 2) * 18;
         painter.fillRect(lx, ly, 10, 10, color);
 
-        double mb = it.value() / (1024.0 * 1024.0);
         painter.setPen(QColor("#cdd6f4"));
         painter.drawText(lx + 15, ly + 9, QString("%1 (%2%)").arg(it.key()).arg(qRound(pct * 100)));
         legendIdx++;

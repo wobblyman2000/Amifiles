@@ -257,12 +257,13 @@ TreeMapWidget::Node* ScanWorker::scanDir(const QString& path) {
 
     emit progressUpdate(dir.dirName());
 
-    QFileInfoList list = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    QFileInfoList list = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     for (const QFileInfo& fi : list) {
         if (isInterruptionRequested()) {
             delete node;
             return nullptr;
         }
+        if (fi.isSymLink()) continue;
 
         if (fi.isDir()) {
             TreeMapWidget::Node* child = scanDir(fi.absoluteFilePath());
@@ -306,9 +307,12 @@ DiskSpaceAnalyzerDialog::DiskSpaceAnalyzerDialog(const QString& path, QWidget* p
 }
 
 DiskSpaceAnalyzerDialog::~DiskSpaceAnalyzerDialog() {
-    if (m_worker && m_worker->isRunning()) {
-        m_worker->requestInterruption();
-        m_worker->wait();
+    if (m_worker) {
+        disconnect(m_worker, nullptr, this, nullptr);
+        if (m_worker->isRunning()) {
+            m_worker->requestInterruption();
+            m_worker->wait();
+        }
     }
 }
 
@@ -334,6 +338,15 @@ void DiskSpaceAnalyzerDialog::setupUI() {
                 if (QFile::moveToTrash(path)) {
                     QMessageBox::information(this, "Success", "File moved to Trash.");
                     m_treeMap->clear();
+                    if (m_worker) {
+                        disconnect(m_worker, nullptr, this, nullptr);
+                        if (m_worker->isRunning()) {
+                            m_worker->requestInterruption();
+                            m_worker->wait();
+                        }
+                        delete m_worker;
+                        m_worker = nullptr;
+                    }
                     m_worker = new ScanWorker(m_path, this);
                     connect(m_worker, &ScanWorker::progressUpdate, this, &DiskSpaceAnalyzerDialog::onProgressUpdate);
                     connect(m_worker, &ScanWorker::scanFinished, this, &DiskSpaceAnalyzerDialog::onScanFinished);
@@ -379,6 +392,7 @@ void DiskSpaceAnalyzerDialog::onScanFinished(TreeMapWidget::Node* rootNode) {
     m_progress->setVisible(false);
     
     if (!rootNode || rootNode->size <= 0) {
+        delete rootNode;
         m_lblStatus->setText("Scan failed or directory empty.");
         return;
     }

@@ -96,14 +96,33 @@ SingleTerminalWidget::~SingleTerminalWidget() {
     }
     if (m_masterFd != -1) {
         ::close(m_masterFd);
+        m_masterFd = -1;
     }
     if (m_pid > 0) {
         ::kill(m_pid, SIGKILL);
-        ::waitpid(m_pid, nullptr, WNOHANG);
+        ::waitpid(m_pid, nullptr, 0);
+        m_pid = -1;
     }
 }
 
 void SingleTerminalWidget::startShell(const QString& workingDir) {
+    // Clean up any existing session before starting a new one
+    if (m_notifier) {
+        m_notifier->setEnabled(false);
+        m_notifier->deleteLater();
+        m_notifier = nullptr;
+    }
+    if (m_masterFd != -1) {
+        ::close(m_masterFd);
+        m_masterFd = -1;
+        m_terminalEdit->setMasterFd(-1);
+    }
+    if (m_pid > 0) {
+        ::kill(m_pid, SIGKILL);
+        ::waitpid(m_pid, nullptr, 0);
+        m_pid = -1;
+    }
+
     struct winsize ws;
     ws.ws_row = 24;
     ws.ws_col = 80;
@@ -133,6 +152,7 @@ void SingleTerminalWidget::startShell(const QString& workingDir) {
 
     int flags = fcntl(m_masterFd, F_GETFL, 0);
     fcntl(m_masterFd, F_SETFL, flags | O_NONBLOCK);
+    fcntl(m_masterFd, F_SETFD, FD_CLOEXEC);
 
     m_notifier = new QSocketNotifier(m_masterFd, QSocketNotifier::Read, this);
     connect(m_notifier, &QSocketNotifier::activated, this, &SingleTerminalWidget::onReadyRead);
@@ -142,25 +162,52 @@ void SingleTerminalWidget::startShell(const QString& workingDir) {
 
 void SingleTerminalWidget::syncDirectory(const QString& path) {
     if (m_masterFd == -1) return;
-    QString cmd = QString("cd \"%1\"\n").arg(path);
-    ::write(m_masterFd, cmd.toLocal8Bit().constData(), cmd.length());
+    QString escaped = path;
+    escaped.replace('\'', "'\\''");
+    QByteArray cmdBytes = QString("cd -- '%1'\n").arg(escaped).toLocal8Bit();
+    ::write(m_masterFd, cmdBytes.constData(), static_cast<size_t>(cmdBytes.size()));
 }
 
 void SingleTerminalWidget::onReadyRead() {
+    if (m_masterFd == -1) return;
     char buf[1024];
     QByteArray incoming;
+    bool eofOrError = false;
 
     while (true) {
-        int bytesRead = ::read(m_masterFd, buf, sizeof(buf));
+        ssize_t bytesRead = ::read(m_masterFd, buf, sizeof(buf));
         if (bytesRead > 0) {
-            incoming.append(buf, bytesRead);
+            incoming.append(buf, static_cast<qsizetype>(bytesRead));
+        } else if (bytesRead == 0) {
+            eofOrError = true;
+            break;
         } else {
+            if (errno == EINTR) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                eofOrError = true;
+            }
             break;
         }
     }
 
     if (!incoming.isEmpty()) {
         parseAndWriteText(incoming);
+    }
+
+    if (eofOrError) {
+        if (m_notifier) {
+            m_notifier->setEnabled(false);
+        }
+        if (m_masterFd != -1) {
+            ::close(m_masterFd);
+            m_masterFd = -1;
+            m_terminalEdit->setMasterFd(-1);
+        }
+        if (m_pid > 0) {
+            ::waitpid(m_pid, nullptr, WNOHANG);
+            m_pid = -1;
+        }
+        m_terminalEdit->appendPlainText("\n=== Terminal Session Ended ===");
     }
 }
 
@@ -177,7 +224,7 @@ void SingleTerminalWidget::parseAndWriteText(const QByteArray& data) {
             if (idx + 1 < len && data[idx + 1] == '[') {
                 int seqStart = idx + 2;
                 int seqEnd = seqStart;
-                while (seqEnd < len && !isalpha(data[seqEnd])) {
+                while (seqEnd < len && !std::isalpha(static_cast<unsigned char>(data[seqEnd]))) {
                     seqEnd++;
                 }
                 if (seqEnd < len) {

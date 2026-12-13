@@ -99,7 +99,7 @@ void CardViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     QString tagStr = tags.isEmpty() ? "" : QString(" [%1]").arg(tags.first());
     
     QString detailsStr = QString("%1 | %2%3").arg(info.suffix().toUpper()).arg(sizeStr).arg(tagStr);
-    if (info.isDir()) detailsStr = QString("Folder | %1 items").arg(QDir(info.absoluteFilePath()).count() - 2);
+    if (info.isDir()) detailsStr = QString("Folder | %1 items").arg(qMax<qsizetype>(0, QDir(info.absoluteFilePath()).count() - 2));
 
     QString elidedDetails = fm.elidedText(detailsStr, Qt::ElideRight, textW);
     painter->drawText(textX, textY + 16, elidedDetails);

@@ -73,7 +73,7 @@ FilmstripView::FilmstripView(QFileSystemModel* model, QWidget* parent)
     connect(m_thumbList, &QListView::doubleClicked, this, &FilmstripView::onItemDoubleClicked);
     m_thumbList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_thumbList, &QListView::customContextMenuRequested, this, [this](const QPoint& pos) {
-        emit customContextMenuRequested(pos);
+        emit customContextMenuRequested(m_thumbList->mapTo(this, pos));
     });
 
     m_thumbList->setDragEnabled(true);
@@ -153,12 +153,14 @@ void FilmstripView::connectSelectionModel() {
 }
 
 void FilmstripView::onItemClicked(const QModelIndex& index) {
+    if (!index.isValid()) return;
     QString path = getAbsolutePathOfIndex(index);
     emit fileSelected(path);
     updatePreview(path);
 }
 
 void FilmstripView::onItemDoubleClicked(const QModelIndex& index) {
+    if (!index.isValid()) return;
     QString path = getAbsolutePathOfIndex(index);
     emit fileDoubleClicked(path);
 }
@@ -190,6 +192,7 @@ void FilmstripView::updatePreview(const QString& path) {
 
 QStringList FilmstripView::selectedPaths() const {
     QStringList paths;
+    if (!m_thumbList || !m_thumbList->selectionModel()) return paths;
     QModelIndexList selected = m_thumbList->selectionModel()->selectedRows();
     for (const QModelIndex& idx : selected) {
         paths.append(getAbsolutePathOfIndex(idx));

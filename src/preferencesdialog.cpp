@@ -631,10 +631,10 @@ void PreferencesDialog::setCurrentPage(int pageIndex) {
 void PreferencesDialog::loadPreferences() {
     QSettings settings("Amifiles", "Amifiles");
 
-    m_chkAutoSaveLayout->setChecked(settings.value("layout/auto_save_on_close", false).toBool());
+    m_chkAutoSaveLayout->setChecked(settings.value("layout/auto_save", false).toBool());
     m_chkHorizontalSplit->setChecked(settings.value("preferences/horizontal_split", false).toBool());
-    m_chkDrivesToolbar->setChecked(settings.value("layout/drives_toolbar_visible", true).toBool());
-    m_chkDrivesMenu->setChecked(settings.value("layout/drives_menu_visible", true).toBool());
+    m_chkDrivesToolbar->setChecked(settings.value("drives/toolbar_visible", true).toBool());
+    m_chkDrivesMenu->setChecked(settings.value("drives/menu_visible", true).toBool());
     m_chkStickyFilters->setChecked(settings.value("preferences/sticky_filters", false).toBool());
     m_chkAlwaysCenterSplitter->setChecked(settings.value("preferences/always_center_splitter", true).toBool());
     m_chkAlwaysCenterPreview->setChecked(settings.value("preferences/always_center_preview", true).toBool());
@@ -707,10 +707,10 @@ void PreferencesDialog::loadPreferences() {
 void PreferencesDialog::savePreferences() {
     QSettings settings("Amifiles", "Amifiles");
 
-    settings.setValue("layout/auto_save_on_close", m_chkAutoSaveLayout->isChecked());
+    settings.setValue("layout/auto_save", m_chkAutoSaveLayout->isChecked());
     settings.setValue("preferences/horizontal_split", m_chkHorizontalSplit->isChecked());
-    settings.setValue("layout/drives_toolbar_visible", m_chkDrivesToolbar->isChecked());
-    settings.setValue("layout/drives_menu_visible", m_chkDrivesMenu->isChecked());
+    settings.setValue("drives/toolbar_visible", m_chkDrivesToolbar->isChecked());
+    settings.setValue("drives/menu_visible", m_chkDrivesMenu->isChecked());
     settings.setValue("preferences/sticky_filters", m_chkStickyFilters->isChecked());
     settings.setValue("preferences/always_center_splitter", m_chkAlwaysCenterSplitter->isChecked());
     settings.setValue("preferences/always_center_preview", m_chkAlwaysCenterPreview->isChecked());
@@ -821,8 +821,8 @@ void PreferencesDialog::onResetDefaults() {
         }
 
         // Restart the application immediately to avoid in-memory variables writing back config on close
+        QProcess::startDetached(qApp->applicationFilePath(), qApp->arguments().mid(1));
         qApp->quit();
-        QProcess::startDetached(qApp->applicationFilePath(), qApp->arguments());
     }
 }
 
@@ -922,14 +922,18 @@ void PreferencesDialog::updateThemeControlsState() {
 
     Theme::ThemeColors c = Theme::getThemeColors();
 
-    m_btnThemeBg->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.bg));
-    m_btnThemeSidebar->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.sidebar));
-    m_btnThemeBorder->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.border));
-    m_btnThemeAccent->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.accent));
-    m_btnThemeGreen->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.green));
-    m_btnThemeText->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.text));
-    m_btnThemeSecText->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.secText));
-    m_btnThemeHover->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(c.hover));
+    auto applyBtnColor = [](QPushButton* btn, const QString& hex) {
+        btn->setProperty("colorHex", hex);
+        btn->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #45475a; height: 20px; }").arg(hex));
+    };
+    applyBtnColor(m_btnThemeBg, c.bg);
+    applyBtnColor(m_btnThemeSidebar, c.sidebar);
+    applyBtnColor(m_btnThemeBorder, c.border);
+    applyBtnColor(m_btnThemeAccent, c.accent);
+    applyBtnColor(m_btnThemeGreen, c.green);
+    applyBtnColor(m_btnThemeText, c.text);
+    applyBtnColor(m_btnThemeSecText, c.secText);
+    applyBtnColor(m_btnThemeHover, c.hover);
 }
 
 void PreferencesDialog::onSaveThemePresetClicked() {

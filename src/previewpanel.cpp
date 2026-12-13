@@ -1377,19 +1377,6 @@ void FullscreenWidget::keyPressEvent(QKeyEvent* event) {
     QKeySequence shortcutPlaylist(settings.value("shortcuts/player_playlist", "L").toString());
     QKeySequence shortcutGoSmartHome(settings.value("shortcuts/go_smart_home", "Alt+Home").toString());
 
-    {
-        QFile logFile("/home/dave/cpp_projects/Amifiles/menu_debug.log");
-        if (logFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-            QTextStream out(&logFile);
-            out << "FS KeyPress: key=" << event->key()
-                << " modifiers=" << (int)event->modifiers()
-                << " pressed=" << pressed.toString()
-                << " shortcutNext=" << shortcutNext.toString()
-                << " shortcutPrev=" << shortcutPrev.toString()
-                << "\n";
-        }
-    }
-
     if (pressed == shortcutGoSmartHome) {
         emit exitRequested();
         return; // Propagate to MainWindow
@@ -1559,14 +1546,6 @@ void FullscreenWidget::contextMenuEvent(QContextMenuEvent* event) {
         selected = nullptr;
     }
 
-    {
-        QFile logFile("/home/dave/cpp_projects/Amifiles/menu_debug.log");
-        if (logFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-            QTextStream out(&logFile);
-            out << "Selected action: " << (selected ? selected->text() : "nullptr") << " (m_menuCanceled=" << m_menuCanceled << ")\n";
-        }
-    }
-
     if (selected) {
         if (selected == actExit) {
             emit exitRequested();
@@ -1659,7 +1638,12 @@ PreviewPanel::PreviewPanel(QWidget* parent) : QWidget(parent) {
 }
 
 PreviewPanel::~PreviewPanel() {
-    m_player->stop();
+    if (m_fullscreenWidget) {
+        exitFullscreen();
+    }
+    if (m_player) {
+        m_player->stop();
+    }
 }
 
 bool PreviewPanel::eventFilter(QObject* watched, QEvent* event) {
@@ -3390,13 +3374,6 @@ void PreviewPanel::onPrevTrack() {
 }
 
 void PreviewPanel::onNextTrack() {
-    {
-        QFile logFile("/home/dave/cpp_projects/Amifiles/menu_debug.log");
-        if (logFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-            QTextStream out(&logFile);
-            out << "onNextTrack called: size=" << m_playlist.size() << " index=" << m_playlistIndex << "\n";
-        }
-    }
     if (m_playlist.isEmpty()) return;
     if (m_shuffleEnabled) {
         if (m_playlist.size() > 1) {
@@ -3870,8 +3847,16 @@ void PreviewPanel::exitFullscreen() {
     m_fullscreenLyricsScroll = nullptr;
     m_fullscreenLyricsLabel = nullptr;
     m_fullscreenLyricsPanel = nullptr;
+    m_fullscreenLeftPanel = nullptr;
+    m_fullscreenBottomLyricsWidget = nullptr;
+    m_lblBottomLyricsCurrent = nullptr;
+    m_lblBottomLyricsNext = nullptr;
     m_btnToggleLyricMode = nullptr;
     m_lyricContainerWidget = nullptr;
+    m_lyricLabels.clear();
+    m_syncedLyrics.clear();
+    m_hasSyncData = false;
+    m_currentLyricLineIndex = -1;
 
     if (m_playlistList) {
         refreshPlaylistUI();
@@ -3891,6 +3876,9 @@ static void clearLayoutOfFullscreen(QLayout* layout, QWidget* hudWidget) {
                 continue;
             }
             item->widget()->deleteLater();
+        } else if (item->layout()) {
+            clearLayoutOfFullscreen(item->layout(), hudWidget);
+            delete item->layout();
         }
         delete item;
     }
@@ -3906,6 +3894,17 @@ void PreviewPanel::buildFullscreenContent(bool isVideo, const QString& activePat
     m_fullscreenVisualizer = nullptr;
     m_fullscreenLyricsScroll = nullptr;
     m_fullscreenLyricsLabel = nullptr;
+    m_fullscreenLyricsPanel = nullptr;
+    m_fullscreenLeftPanel = nullptr;
+    m_fullscreenBottomLyricsWidget = nullptr;
+    m_lblBottomLyricsCurrent = nullptr;
+    m_lblBottomLyricsNext = nullptr;
+    m_btnToggleLyricMode = nullptr;
+    m_lyricContainerWidget = nullptr;
+    m_lyricLabels.clear();
+    m_syncedLyrics.clear();
+    m_hasSyncData = false;
+    m_currentLyricLineIndex = -1;
 
     if (isVideo) {
         m_fullscreenVideoWidget = new QVideoWidget(m_fullscreenWidget);
@@ -4213,12 +4212,17 @@ void SpectrumVisualizerWidget::setAudioPath(const QString& path) {
     if (ext == "wav") {
         loadWavData(path);
     } else {
-        QString tempPath = QDir::temp().filePath(QString("amifiles_analysis_%1.wav").arg(qApp->applicationPid()));
+        static std::atomic<quint64> s_wavCounter{0};
+        QString tempPath = QDir::temp().filePath(QString("amifiles_analysis_%1_%2.wav").arg(qApp->applicationPid()).arg(++s_wavCounter));
         QProcess* proc = new QProcess(this);
+        connect(proc, &QProcess::errorOccurred, this, [proc](QProcess::ProcessError err) {
+            if (err == QProcess::FailedToStart) proc->deleteLater();
+        });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, tempPath, proc](int exitCode, QProcess::ExitStatus exitStatus) {
             if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                 loadWavData(tempPath);
             }
+            QFile::remove(tempPath);
             proc->deleteLater();
         });
         proc->start("ffmpeg", QStringList() << "-y" << "-i" << path 
@@ -4236,34 +4240,47 @@ void SpectrumVisualizerWidget::loadWavData(const QString& wavPath) {
     m_audioData = file.readAll();
     file.close();
 
+    m_samples = nullptr;
+    m_numSamples = 0;
+
     if (m_audioData.size() < 44) return;
     if (m_audioData.mid(0, 4) != "RIFF" || m_audioData.mid(8, 4) != "WAVE") return;
 
-    int pos = 12;
-    int dataOffset = -1;
-    int dataSize = 0;
+    qsizetype pos = 12;
+    qsizetype dataOffset = -1;
+    quint32 dataSize = 0;
     int sampleRate = 22050;
     int numChannels = 1;
+    const qsizetype totalSize = m_audioData.size();
 
-    while (pos + 8 <= m_audioData.size()) {
+    while (pos + 8 <= totalSize) {
         QByteArray chunkId = m_audioData.mid(pos, 4);
-        int chunkSize = *reinterpret_cast<const int*>(m_audioData.constData() + pos + 4);
+        quint32 chunkSize = 0;
+        std::memcpy(&chunkSize, m_audioData.constData() + pos + 4, sizeof(quint32));
+        if (chunkSize > static_cast<quint64>(totalSize - (pos + 8))) {
+            break;
+        }
         if (chunkId == "fmt ") {
-            if (chunkSize >= 16) {
-                numChannels = *reinterpret_cast<const int16_t*>(m_audioData.constData() + pos + 8 + 2);
-                sampleRate = *reinterpret_cast<const int*>(m_audioData.constData() + pos + 8 + 4);
+            if (chunkSize >= 16 && pos + 24 <= totalSize) {
+                int16_t ch = 0;
+                int32_t sr = 0;
+                std::memcpy(&ch, m_audioData.constData() + pos + 8 + 2, sizeof(int16_t));
+                std::memcpy(&sr, m_audioData.constData() + pos + 8 + 4, sizeof(int32_t));
+                if (ch > 0) numChannels = ch;
+                if (sr > 0) sampleRate = sr;
             }
         } else if (chunkId == "data") {
             dataOffset = pos + 8;
             dataSize = chunkSize;
             break;
         }
-        pos += 8 + chunkSize;
+        pos += 8 + static_cast<qsizetype>(chunkSize);
     }
 
-    if (dataOffset != -1 && dataOffset + dataSize <= m_audioData.size()) {
+    if (dataOffset != -1 && sampleRate > 0 && numChannels > 0 &&
+        dataSize <= static_cast<quint64>(totalSize - dataOffset)) {
         m_samples = reinterpret_cast<const int16_t*>(m_audioData.constData() + dataOffset);
-        m_numSamples = dataSize / 2;
+        m_numSamples = static_cast<int>(dataSize / 2);
         m_sampleRate = sampleRate;
         m_numChannels = numChannels;
     }
@@ -4613,10 +4630,13 @@ void PreviewPanel::removeFromPlaylist(int index) {
         clearPreview();
         emit playlistChanged();
     } else {
-        if (m_playlistIndex >= m_playlist.size()) {
-            m_playlistIndex = m_playlist.size() - 1;
-        }
-        if (index == m_playlistIndex) {
+        if (index < m_playlistIndex) {
+            m_playlistIndex--;
+            emit playlistChanged();
+        } else if (index == m_playlistIndex) {
+            if (m_playlistIndex >= m_playlist.size()) {
+                m_playlistIndex = m_playlist.size() - 1;
+            }
             playPlaylistIndex(m_playlistIndex);
         } else {
             emit playlistChanged();
@@ -5060,12 +5080,15 @@ void PreviewPanel::updateLyricsPosition(qint64 positionMs) {
                 if (scrollBar) {
                     targetY = qMax(0, qMin(targetY, scrollBar->maximum()));
                     
-                    QVariantAnimation* anim = new QVariantAnimation(this);
+                    QVariantAnimation* anim = new QVariantAnimation(scrollBar);
                     anim->setDuration(350);
                     anim->setStartValue(scrollBar->value());
                     anim->setEndValue(targetY);
-                    connect(anim, &QVariantAnimation::valueChanged, this, [scrollBar](const QVariant& val) {
-                        scrollBar->setValue(val.toInt());
+                    QPointer<QScrollBar> scrollBarGuard(scrollBar);
+                    connect(anim, &QVariantAnimation::valueChanged, scrollBar, [scrollBarGuard](const QVariant& val) {
+                        if (scrollBarGuard) {
+                            scrollBarGuard->setValue(val.toInt());
+                        }
                     });
                     anim->start(QAbstractAnimation::DeleteWhenStopped);
                 }
@@ -5226,15 +5249,19 @@ void PreviewPanel::onShowLyricsMenu() {
 
     if (selected == actHide) {
         settings.setValue("preview/show_lyrics", false);
+        updateLyricsLayout();
     } else if (selected == actSide) {
         settings.setValue("preview/show_lyrics", true);
         settings.setValue("preview/lyrics_layout", "side");
+        updateLyricsLayout();
     } else if (selected == actBottom) {
         settings.setValue("preview/show_lyrics", true);
         settings.setValue("preview/lyrics_layout", "bottom");
+        updateLyricsLayout();
     } else if (selected == actEntire) {
         settings.setValue("preview/show_lyrics", true);
         settings.setValue("preview/lyrics_layout", "entire");
+        updateLyricsLayout();
     } else if (selected == actSync) {
         m_useScrollingLyrics = true;
         rebuildLyricsView();

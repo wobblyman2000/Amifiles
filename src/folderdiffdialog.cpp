@@ -10,6 +10,7 @@
 #include <QFileDialog>
 #include <QTextStream>
 #include <QDateTime>
+#include <QPointer>
 
 FolderDiffDialog::FolderDiffDialog(const QString& leftPath, const QString& rightPath, QWidget* parent)
     : QDialog(parent) {
@@ -318,65 +319,64 @@ void FolderDiffDialog::syncFiles(const QList<SyncItem>& items, bool leftToRight,
 
     QString leftRoot = m_leftEdit->text().trimmed();
     QString rightRoot = m_rightEdit->text().trimmed();
+    const QList<SyncItem> itemsCopy = items;
+    QPointer<FolderDiffDialog> guard(this);
 
-    for (int i = 0; i < items.size(); ++i) {
+    auto safeCopy = [](const QString& src, const QString& dst) -> bool {
+        if (QFileInfo(src).canonicalFilePath() == QFileInfo(dst).canonicalFilePath() && !QFileInfo(dst).canonicalFilePath().isEmpty()) {
+            return false;
+        }
+        QDir().mkpath(QFileInfo(dst).absolutePath());
+        QString tmp = dst + ".amifiles_tmp";
+        QFile::remove(tmp);
+        if (!QFile::copy(src, tmp)) {
+            QFile::remove(tmp);
+            return false;
+        }
+        if (QFile::exists(dst)) QFile::remove(dst);
+        if (!QFile::rename(tmp, dst)) {
+            QFile::remove(tmp);
+            return false;
+        }
+        return true;
+    };
+
+    for (int i = 0; i < itemsCopy.size(); ++i) {
+        if (!guard) return;
         m_progressBar->setValue(i + 1);
-        const SyncItem& item = items[i];
+        const SyncItem& item = itemsCopy[i];
 
-        if (leftToRight) {
-            // Left to Right Synchronization
+        if (leftToRight && !rightToLeft) {
+            // Mirror Left to Right: make Right match Left
+            if (!item.leftFullPath.isEmpty() && item.status != "Right Only") {
+                QString targetPath = rightRoot + "/" + item.relativePath;
+                if (safeCopy(item.leftFullPath, targetPath)) copied++;
+            } else if (item.status == "Right Only") {
+                if (QFile::remove(item.rightFullPath)) deleted++;
+            }
+        } else if (rightToLeft && !leftToRight) {
+            // Mirror Right to Left: make Left match Right
+            if (!item.rightFullPath.isEmpty() && item.status != "Left Only") {
+                QString targetPath = leftRoot + "/" + item.relativePath;
+                if (safeCopy(item.rightFullPath, targetPath)) copied++;
+            } else if (item.status == "Left Only") {
+                if (QFile::remove(item.leftFullPath)) deleted++;
+            }
+        } else if (leftToRight && rightToLeft) {
+            // Two-Way Sync: copy newer/missing files in each direction once
             if (item.status == "Left Only" || item.status == "Left Newer") {
                 QString targetPath = rightRoot + "/" + item.relativePath;
-                QDir().mkpath(QFileInfo(targetPath).absolutePath());
-                if (QFile::exists(targetPath)) {
-                    QFile::remove(targetPath);
-                }
-                if (QFile::copy(item.leftFullPath, targetPath)) {
-                    copied++;
-                }
-            } else if (item.status == "Right Only" && !rightToLeft) {
-                // Orphan in target: delete it to achieve mirror
-                QFile::remove(item.rightFullPath);
-                deleted++;
-            }
-        }
-
-        if (rightToLeft) {
-            // Right to Left Synchronization
-            if (item.status == "Right Only" || item.status == "Right Newer") {
+                if (safeCopy(item.leftFullPath, targetPath)) copied++;
+            } else if (item.status == "Right Only" || item.status == "Right Newer") {
                 QString targetPath = leftRoot + "/" + item.relativePath;
-                QDir().mkpath(QFileInfo(targetPath).absolutePath());
-                if (QFile::exists(targetPath)) {
-                    QFile::remove(targetPath);
-                }
-                if (QFile::copy(item.rightFullPath, targetPath)) {
-                    copied++;
-                }
-            } else if (item.status == "Left Only" && !leftToRight) {
-                // Orphan in target: delete it to achieve mirror
-                QFile::remove(item.leftFullPath);
-                deleted++;
-            }
-        }
-
-        // Two Way sync newer copies
-        if (leftToRight && rightToLeft) {
-            if (item.status == "Left Newer") {
-                QString targetPath = rightRoot + "/" + item.relativePath;
-                if (QFile::exists(targetPath)) QFile::remove(targetPath);
-                QFile::copy(item.leftFullPath, targetPath);
-                copied++;
-            } else if (item.status == "Right Newer") {
-                QString targetPath = leftRoot + "/" + item.relativePath;
-                if (QFile::exists(targetPath)) QFile::remove(targetPath);
-                QFile::copy(item.rightFullPath, targetPath);
-                copied++;
+                if (safeCopy(item.rightFullPath, targetPath)) copied++;
             }
         }
 
         QApplication::processEvents();
     }
 
+    if (!guard) return;
     m_progressBar->setVisible(false);
     QMessageBox::information(this, "Sync Completed", QString("Successfully synchronized folders:\n- Copied: %1 files\n- Deleted: %2 orphans").arg(copied).arg(deleted));
     onCompareClicked(); // Refresh diffs list

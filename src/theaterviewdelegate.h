@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renameitemdelegate.h"
+#include <QPointer>
 
 class TheaterViewDelegate : public RenameItemDelegate {
     Q_OBJECT
@@ -26,6 +27,7 @@ private:
     mutable QString m_activeHoverPath;
     mutable int m_hoverFrameIndex = 0;
     mutable QTimer* m_hoverTimer = nullptr;
+    mutable QPointer<QWidget> m_hoverView;
     void startHoverAnimation(const QString& path, QWidget* view) const;
     void stopHoverAnimation() const;
     void extractFramesInBackground(const QString& path, QWidget* view) const;

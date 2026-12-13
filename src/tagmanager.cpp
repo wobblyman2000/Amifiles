@@ -91,24 +91,29 @@ void TagManager::saveDatabase() {
 }
 
 void TagManager::setFileOverlayIcon(const QString& filePath, const QString& iconName) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].overlayIconName = iconName;
     saveDatabase();
 }
 
 QString TagManager::getFileOverlayIcon(const QString& filePath) const {
+    QReadLocker lock(&m_lock);
     return m_db.value(filePath).overlayIconName;
 }
 
 void TagManager::setFileLocked(const QString& filePath, bool locked) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].isLocked = locked;
     saveDatabase();
 }
 
 bool TagManager::isFileLocked(const QString& filePath) const {
+    QReadLocker lock(&m_lock);
     return m_db.value(filePath).isLocked;
 }
 
 void TagManager::renamePathInDatabase(const QString& oldPath, const QString& newPath) {
+    QWriteLocker lock(&m_lock);
     bool changed = false;
     QMap<QString, FileTagInfo> newDb;
     for (auto it = m_db.begin(); it != m_db.end(); ++it) {
@@ -131,22 +136,28 @@ void TagManager::renamePathInDatabase(const QString& oldPath, const QString& new
 }
 
 void TagManager::setFileColor(const QString& filePath, const QString& colorName) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].colorName = colorName;
     saveDatabase();
 }
 
 QString TagManager::getFileColor(const QString& filePath) const {
-    // 1. Static User Override
-    QString staticColor = m_db.value(filePath).colorName;
-    if (!staticColor.isEmpty() && staticColor != "none") {
-        return staticColor;
+    QString staticColor;
+    QList<AutoTagRule> autoRulesCopy;
+    {
+        QReadLocker lock(&m_lock);
+        staticColor = m_db.value(filePath).colorName;
+        if (!staticColor.isEmpty() && staticColor != "none") {
+            return staticColor;
+        }
+        autoRulesCopy = m_autoRules;
     }
 
     // 2. Evaluate Dynamic Auto-Rules
     QFileInfo info(filePath);
     if (info.exists() && info.isFile()) {
         qint64 sizeMB = info.size() / (1024 * 1024);
-        for (const auto& rule : m_autoRules) {
+        for (const auto& rule : autoRulesCopy) {
             if (!rule.active) continue;
 
             bool matchesPattern = false;
@@ -186,18 +197,25 @@ QColor TagManager::getColorValue(const QString& colorName) const {
 }
 
 void TagManager::setFileTags(const QString& filePath, const QStringList& tags) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].tags = tags;
     saveDatabase();
 }
 
 QStringList TagManager::getFileTags(const QString& filePath) const {
-    QStringList tags = m_db.value(filePath).tags;
+    QStringList tags;
+    QList<AutoTagRule> autoRulesCopy;
+    {
+        QReadLocker lock(&m_lock);
+        tags = m_db.value(filePath).tags;
+        autoRulesCopy = m_autoRules;
+    }
 
     // Evaluate Auto-rules to append tags dynamically
     QFileInfo info(filePath);
     if (info.exists() && info.isFile()) {
         qint64 sizeMB = info.size() / (1024 * 1024);
-        for (const auto& rule : m_autoRules) {
+        for (const auto& rule : autoRulesCopy) {
             if (!rule.active) continue;
 
             bool matchesPattern = false;
@@ -229,24 +247,29 @@ QStringList TagManager::getFileTags(const QString& filePath) const {
 }
 
 void TagManager::setFileRating(const QString& filePath, int rating) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].rating = qBound(0, rating, 5);
     saveDatabase();
 }
 
 int TagManager::getFileRating(const QString& filePath) const {
+    QReadLocker lock(&m_lock);
     return m_db.value(filePath).rating;
 }
 
 void TagManager::setFileComment(const QString& filePath, const QString& comment) {
+    QWriteLocker lock(&m_lock);
     m_db[filePath].comment = comment;
     saveDatabase();
 }
 
 QString TagManager::getFileComment(const QString& filePath) const {
+    QReadLocker lock(&m_lock);
     return m_db.value(filePath).comment;
 }
 
 void TagManager::setCustomAttribute(const QString& filePath, const QString& key, const QString& val) {
+    QWriteLocker lock(&m_lock);
     if (val.isEmpty()) {
         m_db[filePath].customAttributes.remove(key);
     } else {
@@ -256,10 +279,12 @@ void TagManager::setCustomAttribute(const QString& filePath, const QString& key,
 }
 
 QString TagManager::getCustomAttribute(const QString& filePath, const QString& key) const {
+    QReadLocker lock(&m_lock);
     return m_db.value(filePath).customAttributes.value(key);
 }
 
 QStringList TagManager::getAllTags() const {
+    QReadLocker lock(&m_lock);
     QStringList all;
     for (const auto& info : m_db) {
         for (const QString& tag : info.tags) {
@@ -273,6 +298,7 @@ QStringList TagManager::getAllTags() const {
 }
 
 QStringList TagManager::getFilesWithTag(const QString& tag) const {
+    QReadLocker lock(&m_lock);
     QStringList files;
     for (auto it = m_db.begin(); it != m_db.end(); ++it) {
         if (it.value().tags.contains(tag)) {
@@ -298,7 +324,7 @@ void TagManager::loadAutoRules() {
         r.id = obj["id"].toString();
         r.name = obj["name"].toString();
         r.pattern = obj["pattern"].toString();
-        r.minSize = obj["minSize"].toVariant().toLongLong();
+        r.minSize = (obj.contains("minSize") && !obj["minSize"].isNull()) ? obj["minSize"].toInteger(-1) : -1;
         r.tag = obj["tag"].toString();
         r.color = obj["color"].toString();
         r.active = obj["active"].toBool();
@@ -329,31 +355,37 @@ void TagManager::saveAutoRules() {
 }
 
 QList<AutoTagRule> TagManager::getAutoTagRules() const {
+    QReadLocker lock(&m_lock);
     return m_autoRules;
 }
 
 void TagManager::setAutoTagRules(const QList<AutoTagRule>& rules) {
+    QWriteLocker lock(&m_lock);
     m_autoRules = rules;
     saveAutoRules();
 }
 
 void TagManager::deleteTagGlobally(const QString& tag) {
+    QWriteLocker lock(&m_lock);
     for (auto it = m_db.begin(); it != m_db.end(); ++it) {
-        if (it.value().tags.removeAll(tag) > 0) {
-            m_db[it.key()] = it.value();
-        }
+        it.value().tags.removeAll(tag);
     }
     saveDatabase();
 }
 
 void TagManager::renameTagGlobally(const QString& oldTag, const QString& newTag) {
     if (newTag.trimmed().isEmpty() || oldTag == newTag) return;
+    QWriteLocker lock(&m_lock);
     for (auto it = m_db.begin(); it != m_db.end(); ++it) {
-        int idx = it.value().tags.indexOf(oldTag);
-        if (idx != -1) {
-            it.value().tags[idx] = newTag;
+        bool modified = false;
+        for (QString& t : it.value().tags) {
+            if (t == oldTag) {
+                t = newTag;
+                modified = true;
+            }
+        }
+        if (modified) {
             it.value().tags.removeDuplicates();
-            m_db[it.key()] = it.value();
         }
     }
     saveDatabase();

@@ -239,8 +239,7 @@ void RemoteMountDialog::onMount() {
         // Scan for matching mount directory
         QStringList entries = gvfsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString& entry : entries) {
-            // e.g. entry matches host, user, or protocol
-            if (entry.contains(host, Qt::CaseInsensitive) || entry.startsWith(protocol, Qt::CaseInsensitive)) {
+            if (entry.contains(host, Qt::CaseInsensitive) && entry.startsWith(protocol, Qt::CaseInsensitive)) {
                 mountedPath = gvfsDir.filePath(entry);
                 break;
             }

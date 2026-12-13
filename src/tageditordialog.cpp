@@ -473,8 +473,10 @@ bool TagEditorDialog::writeMp3Tags(const QString& filePath, const QString& title
                        ((fileData[7] & 0x7F) << 14) |
                        ((fileData[8] & 0x7F) << 7)  |
                         (fileData[9] & 0x7F);
-            oldTagData = fileData.mid(10, size);
-            skipOffset = 10 + size;
+            int footerSize = (fileData[3] == 4 && (fileData[5] & 0x10)) ? 10 : 0;
+            int clampedSize = qBound(0, size, static_cast<int>(fileData.size()) - 10);
+            oldTagData = fileData.mid(10, clampedSize);
+            skipOffset = qMin(static_cast<int>(fileData.size()), 10 + clampedSize + footerSize);
         }
     }
 

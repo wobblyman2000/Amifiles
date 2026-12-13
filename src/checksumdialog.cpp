@@ -359,9 +359,13 @@ void ChecksumDialog::onGenerateManifest() {
     QTextStream out(&file);
 
     int count = 0;
+    const QString outCanonical = QFileInfo(outFile).canonicalFilePath();
     QDirIterator it(srcDir, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         QString fullPath = it.next();
+        if (!outCanonical.isEmpty() && QFileInfo(fullPath).canonicalFilePath() == outCanonical) {
+            continue;
+        }
         QString relPath = QDir(srcDir).relativeFilePath(fullPath);
 
         QFile targetFile(fullPath);

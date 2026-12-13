@@ -106,6 +106,7 @@ private:
     QList<VideoSearchResult> m_results;
     QList<QString> m_alternativePosterUrls;
     QString m_selectedPosterUrl;
+    quint64 m_galleryGeneration = 0;
 
     // UI Widgets
     QLineEdit* m_editSearch = nullptr;

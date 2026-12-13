@@ -42,6 +42,6 @@ private:
     QString m_customKey;
 
     QList<QString> m_groups;
-    QMap<QString, QList<QModelIndex>> m_groupMap;
+    QMap<QString, QList<QPersistentModelIndex>> m_groupMap;
     mutable bool m_isRebuilding = false;
 };

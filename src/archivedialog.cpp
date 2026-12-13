@@ -356,6 +356,15 @@ void ArchiveDialog::startExtraction() {
     m_process = new QProcess(this);
     m_process->setWorkingDirectory(targetExtractDir);
 
+    connect(m_process, &QProcess::readyReadStandardOutput, this, &ArchiveDialog::onProcessReadyRead);
+    connect(m_process, &QProcess::readyReadStandardError, this, &ArchiveDialog::onProcessReadyRead);
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            onProcessFinished(-1, QProcess::CrashExit);
+        }
+    });
+    connect(m_process, &QProcess::finished, this, &ArchiveDialog::onProcessFinished);
+
     if (m_archivePath.endsWith(".tar.gz") || m_archivePath.endsWith(".tgz")) {
         m_process->start("tar", {"-xzvf", m_archivePath, "-C", targetExtractDir});
     } else if (m_archivePath.endsWith(".tar.xz")) {
@@ -379,24 +388,35 @@ void ArchiveDialog::startExtraction() {
         args << m_archivePath << QString("-o%1").arg(targetExtractDir) << "-y" << "-bsp1";
         m_process->start("7z", args);
     } else if (ext == "d64") {
-        QString cmd = QString("for f in $(c1541 -attach \"%1\" -list | grep -o '\"[^\"]*\"' | tr -d '\"'); do c1541 -attach \"%1\" -read \"$f\" \"%2/$f\"; done").arg(m_archivePath).arg(targetExtractDir);
-        m_process->start("bash", {"-c", cmd});
+        QProcess listProc;
+        listProc.start("c1541", {"-attach", m_archivePath, "-list"});
+        if (!listProc.waitForFinished(15000) || listProc.exitStatus() != QProcess::NormalExit || listProc.exitCode() != 0) {
+            onProcessFinished(-1, QProcess::CrashExit);
+            return;
+        }
+        QString out = QString::fromUtf8(listProc.readAllStandardOutput());
+        QRegularExpression re("\"([^\"]+)\"");
+        QRegularExpressionMatchIterator it = re.globalMatch(out);
+        bool anyFailed = false;
+        while (it.hasNext()) {
+            QString entryName = it.next().captured(1).trimmed();
+            if (entryName.isEmpty() || entryName.contains('/') || entryName.contains('\\') || entryName == "." || entryName == "..") {
+                continue;
+            }
+            QString destFile = QDir(targetExtractDir).filePath(entryName);
+            QProcess readProc;
+            readProc.start("c1541", {"-attach", m_archivePath, "-read", entryName, destFile});
+            if (!readProc.waitForFinished(15000) || readProc.exitStatus() != QProcess::NormalExit || readProc.exitCode() != 0) {
+                anyFailed = true;
+            }
+        }
+        onProcessFinished(anyFailed ? 1 : 0, QProcess::NormalExit);
+        return;
     } else if (ext == "adf") {
         m_process->start("xdftool", { m_archivePath, "unpack", targetExtractDir });
     } else {
-        // Double fallback: try 7z first for unknown format, then tar
-        if (ext == "7z" || ext == "rar") {
-            QStringList args;
-            args << "x" << m_archivePath << QString("-o%1").arg(targetExtractDir) << "-y" << "-bsp1";
-            m_process->start("7z", args);
-        } else {
-            m_process->start("tar", {"-xvf", m_archivePath, "-C", targetExtractDir});
-        }
+        m_process->start("tar", {"-xvf", m_archivePath, "-C", targetExtractDir});
     }
-
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &ArchiveDialog::onProcessReadyRead);
-    connect(m_process, &QProcess::readyReadStandardError, this, &ArchiveDialog::onProcessReadyRead);
-    connect(m_process, &QProcess::finished, this, &ArchiveDialog::onProcessFinished);
 }
 
 void ArchiveDialog::startCreation() {
@@ -439,6 +459,15 @@ void ArchiveDialog::startCreation() {
     m_process = new QProcess(this);
     m_process->setWorkingDirectory(m_currentDir);
 
+    connect(m_process, &QProcess::readyReadStandardOutput, this, &ArchiveDialog::onProcessReadyRead);
+    connect(m_process, &QProcess::readyReadStandardError, this, &ArchiveDialog::onProcessReadyRead);
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            onProcessFinished(-1, QProcess::CrashExit);
+        }
+    });
+    connect(m_process, &QProcess::finished, this, &ArchiveDialog::onProcessFinished);
+
     // Collect relative paths for clean tar/zip structures
     QStringList relativePaths;
     for (const QString& path : m_sourcePaths) {
@@ -448,9 +477,9 @@ void ArchiveDialog::startCreation() {
     if (format == ".zip") {
         QStringList args;
         if (m_chkPassword->isChecked() && !m_txtPassword->text().isEmpty()) {
-            args << "-r" << "-P" << m_txtPassword->text() << m_archivePath << relativePaths;
+            args << "-r" << "-P" << m_txtPassword->text() << m_archivePath << "--" << relativePaths;
         } else {
-            args << "-r" << m_archivePath << relativePaths;
+            args << "-r" << m_archivePath << "--" << relativePaths;
         }
         m_process->start("zip", args);
     } else if (format == ".7z") {
@@ -459,25 +488,21 @@ void ArchiveDialog::startCreation() {
         if (m_chkPassword->isChecked() && !m_txtPassword->text().isEmpty()) {
             args << QString("-p%1").arg(m_txtPassword->text()) << "-mhe=on";
         }
-        args << m_archivePath << relativePaths;
+        args << "--" << m_archivePath << relativePaths;
         m_process->start("7z", args);
     } else if (format == ".tar.gz") {
         QStringList args;
-        args << "-czvf" << m_archivePath << relativePaths;
+        args << "-czvf" << m_archivePath << "--" << relativePaths;
         m_process->start("tar", args);
     } else if (format == ".tar.xz") {
         QStringList args;
-        args << "-cJvf" << m_archivePath << relativePaths;
+        args << "-cJvf" << m_archivePath << "--" << relativePaths;
         m_process->start("tar", args);
     } else if (format == ".tar") {
         QStringList args;
-        args << "-cvf" << m_archivePath << relativePaths;
+        args << "-cvf" << m_archivePath << "--" << relativePaths;
         m_process->start("tar", args);
     }
-
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &ArchiveDialog::onProcessReadyRead);
-    connect(m_process, &QProcess::readyReadStandardError, this, &ArchiveDialog::onProcessReadyRead);
-    connect(m_process, &QProcess::finished, this, &ArchiveDialog::onProcessFinished);
 }
 
 void ArchiveDialog::onProcessReadyRead() {

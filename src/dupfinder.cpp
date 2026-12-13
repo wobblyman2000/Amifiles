@@ -118,7 +118,16 @@ void DuplicateFinderDialog::setupUI() {
     mainLayout->addLayout(ctrlLayout);
 }
 
+DuplicateFinderDialog::~DuplicateFinderDialog() {
+    if (m_worker) {
+        disconnect(m_worker, nullptr, this, nullptr);
+        m_worker->requestInterruption();
+        m_worker->wait();
+    }
+}
+
 void DuplicateFinderDialog::onScanClicked() {
+    if (m_worker && m_worker->isRunning()) return;
     m_btnScan->setEnabled(false);
     m_btnDelete->setEnabled(false);
     m_table->setRowCount(0);
@@ -127,9 +136,10 @@ void DuplicateFinderDialog::onScanClicked() {
 
     ScanMode mode = (m_comboScanMode && m_comboScanMode->currentIndex() == 1) ? ScanMode::PerceptualImageDHash : ScanMode::ExactMD5;
     DupScanWorker* worker = new DupScanWorker(m_scanDir, mode, this);
+    m_worker = worker;
     connect(worker, &DupScanWorker::progress, this, &DuplicateFinderDialog::onScanProgress);
     connect(worker, &DupScanWorker::finished, this, &DuplicateFinderDialog::onScanFinished);
-    connect(worker, &DupScanWorker::finished, worker, &QThread::deleteLater);
+    connect(worker, &QThread::finished, worker, &QThread::deleteLater);
     worker->start();
 }
 
@@ -444,7 +454,13 @@ void DuplicateFinderDialog::applySmartSelection() {
     int opt = m_comboSmartSelect->currentIndex();
 
     for (const DupGroup& group : m_dupGroups) {
-        QList<QString> sortedPaths = group.filePaths;
+        QList<QString> sortedPaths;
+        for (const QString& p : group.filePaths) {
+            if (pathToRow.contains(p) && QFileInfo::exists(p)) {
+                sortedPaths.append(p);
+            }
+        }
+        if (sortedPaths.isEmpty()) continue;
         
         if (opt == 0) { // Keep Oldest
             std::sort(sortedPaths.begin(), sortedPaths.end(), [](const QString& a, const QString& b) {

@@ -518,8 +518,8 @@ private:
     bool m_isInitializing = false;
     bool m_isApplyingFolderProfile = false;
     bool isToolbarDefaultVisible(const QString& toolbarId);
-    QScrollBar* m_leftScrollConnected = nullptr;
-    QScrollBar* m_rightScrollConnected = nullptr;
+    QPointer<QScrollBar> m_leftScrollConnected;
+    QPointer<QScrollBar> m_rightScrollConnected;
     QAction* m_actLeftShowFilterText = nullptr;
     QAction* m_actLeftShowCategoryButtons = nullptr;
     QAction* m_actRightShowFilterText = nullptr;

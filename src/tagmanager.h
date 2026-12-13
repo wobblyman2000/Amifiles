@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <QMap>
 #include <QColor>
+#include <QReadWriteLock>
 
 struct FileTagInfo {
     QString colorName; // "red", "orange", "yellow", "green", "blue", "purple" or empty
@@ -65,6 +66,7 @@ private:
     QString m_dbPath;
     QMap<QString, FileTagInfo> m_db;
     QList<struct AutoTagRule> m_autoRules;
+    mutable QReadWriteLock m_lock;
 };
 
 #endif // TAGMANAGER_H

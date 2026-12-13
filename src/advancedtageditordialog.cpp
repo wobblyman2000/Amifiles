@@ -391,6 +391,7 @@ void AdvancedTagEditorDialog::setupUI() {
     form->addRow(labelWidget, lyricsLay);
 
     connect(m_editLyrics, &QPlainTextEdit::textChanged, this, [=]() {
+        if (m_blockFormUpdates) return;
         m_chkWLyrics->setChecked(true);
         onFieldEdited();
     });
@@ -422,7 +423,11 @@ void AdvancedTagEditorDialog::setupUI() {
     compLay->addStretch();
     compLay->addWidget(m_chkWCompilation);
     form->addRow("Compilation:", compLay);
-    connect(m_chkCompilation, &QCheckBox::checkStateChanged, this, [=]() { m_chkWCompilation->setChecked(true); onFieldEdited(); });
+    connect(m_chkCompilation, &QCheckBox::checkStateChanged, this, [=]() {
+        if (m_blockFormUpdates) return;
+        m_chkWCompilation->setChecked(true);
+        onFieldEdited();
+    });
     connect(m_lockCompilation, &QToolButton::clicked, this, [=](bool checked) {
         m_lockCompilation->setText(checked ? "🔒" : "🔓");
         m_chkCompilation->setEnabled(!checked);
@@ -975,7 +980,9 @@ void AdvancedTagEditorDialog::onBrowseArtwork() {
 
 void AdvancedTagEditorDialog::onPasteArtwork() {
     const QClipboard* clipboard = QApplication::clipboard();
+    if (!clipboard) return;
     const QMimeData* mimeData = clipboard->mimeData();
+    if (!mimeData) return;
     if (mimeData->hasImage()) {
         QImage img = qvariant_cast<QImage>(mimeData->imageData());
         if (!img.isNull()) {
@@ -1155,14 +1162,14 @@ void AdvancedTagEditorDialog::onAutoTagFromFilename() {
         if (match.hasMatch()) {
             matchedCount++;
             track.isModified = true;
-            
-            if (match.capturedTexts().contains("title") && !track.lockedFields.contains("title")) track.metadata.title = match.captured("title").trimmed();
-            if (match.capturedTexts().contains("artist") && !track.lockedFields.contains("artist")) track.metadata.artist = match.captured("artist").trimmed();
-            if (match.capturedTexts().contains("album") && !track.lockedFields.contains("album")) track.metadata.album = match.captured("album").trimmed();
-            if (match.capturedTexts().contains("track") && !track.lockedFields.contains("track")) track.metadata.track = match.captured("track").trimmed();
-            if (match.capturedTexts().contains("year") && !track.lockedFields.contains("year")) track.metadata.year = match.captured("year").trimmed();
-            if (match.capturedTexts().contains("genre") && !track.lockedFields.contains("genre")) track.metadata.genre = match.captured("genre").trimmed();
-            if (match.capturedTexts().contains("disc") && !track.lockedFields.contains("disc")) track.metadata.discNumber = match.captured("disc").trimmed();
+            const QStringList groups = re.namedCaptureGroups();
+            if (groups.contains("title") && !track.lockedFields.contains("title")) track.metadata.title = match.captured("title").trimmed();
+            if (groups.contains("artist") && !track.lockedFields.contains("artist")) track.metadata.artist = match.captured("artist").trimmed();
+            if (groups.contains("album") && !track.lockedFields.contains("album")) track.metadata.album = match.captured("album").trimmed();
+            if (groups.contains("track") && !track.lockedFields.contains("track")) track.metadata.track = match.captured("track").trimmed();
+            if (groups.contains("year") && !track.lockedFields.contains("year")) track.metadata.year = match.captured("year").trimmed();
+            if (groups.contains("genre") && !track.lockedFields.contains("genre")) track.metadata.genre = match.captured("genre").trimmed();
+            if (groups.contains("disc") && !track.lockedFields.contains("disc")) track.metadata.discNumber = match.captured("disc").trimmed();
         }
     }
     

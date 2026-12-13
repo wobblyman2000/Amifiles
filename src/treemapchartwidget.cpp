@@ -23,6 +23,12 @@ void TreeMapChartWidget::setEntries(const QList<SpaceEntry>& entries, qint64 tot
     update();
 }
 
+void TreeMapChartWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    layoutTreeMap();
+    update();
+}
+
 void TreeMapChartWidget::layoutTreeMap() {
     m_nodes.clear();
     if (m_entries.isEmpty() || m_totalSize <= 0) return;
@@ -33,8 +39,9 @@ void TreeMapChartWidget::layoutTreeMap() {
     // Squarified/Slice-and-Dice: We alternate vertical/horizontal split based on aspect ratio
     qint64 subsetTotal = 0;
     for (const auto& entry : m_entries) {
-        subsetTotal += entry.size;
+        if (entry.size > 0) subsetTotal += entry.size;
     }
+    if (subsetTotal <= 0) return;
 
     int curX = r.x();
     int curY = r.y();
@@ -45,19 +52,19 @@ void TreeMapChartWidget::layoutTreeMap() {
         const auto& entry = m_entries[i];
         if (entry.size <= 0) continue;
 
-        double ratio = (double)entry.size / subsetTotal;
+        double ratio = static_cast<double>(entry.size) / static_cast<double>(subsetTotal);
         QRect childRect;
 
         // Alternate partition based on larger dimension to keep rectangles blocky
         if (curW > curH) {
             int w = qRound(curW * ratio);
-            if (i == m_entries.size() - 1) w = curW; // fill remaining
+            if (entry.size >= subsetTotal) w = curW; // fill remaining
             childRect = QRect(curX, curY, w, curH);
             curX += w;
             curW -= w;
         } else {
             int h = qRound(curH * ratio);
-            if (i == m_entries.size() - 1) h = curH; // fill remaining
+            if (entry.size >= subsetTotal) h = curH; // fill remaining
             childRect = QRect(curX, curY, curW, h);
             curY += h;
             curH -= h;

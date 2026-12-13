@@ -565,6 +565,11 @@ void ImageConverterDialog::updateLivePreview() {
         if (opts.grayscale) {
             image = image.convertToFormat(QImage::Format_Grayscale8);
         }
+        if (opts.sepia || opts.brightness != 0 || opts.contrast != 0) {
+            if (image.format() != QImage::Format_ARGB32 && image.format() != QImage::Format_RGB32) {
+                image = image.convertToFormat(QImage::Format_ARGB32);
+            }
+        }
         if (opts.sepia) {
             for (int y = 0; y < image.height(); ++y) {
                 QRgb* line = reinterpret_cast<QRgb*>(image.scanLine(y));
@@ -581,7 +586,7 @@ void ImageConverterDialog::updateLivePreview() {
 
                     r = qBound(0, tr, 255);
                     g = qBound(0, tg, 255);
-                    b = qBound(0, b, 255);
+                    b = qBound(0, tb, 255);
 
                     line[x] = qRgba(r, g, b, a);
                 }

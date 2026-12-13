@@ -401,7 +401,7 @@ public:
             const_cast<FileFilterProxyModel*>(this)->loadLabelRules();
         }
 
-        if (role == Qt::DisplayRole && m_groupMultiDiscActive) {
+        if (role == Qt::DisplayRole && m_groupMultiDiscActive && index.column() == 0) {
             QModelIndex srcIndex = mapToSource(index);
             QFileSystemModel* fileModel = qobject_cast<QFileSystemModel*>(sourceModel());
             if (fileModel && fileModel->isDir(srcIndex)) {
@@ -692,12 +692,15 @@ protected:
             ext = fileModel->fileInfo(index).suffix().toLower();
 
             // 1. ALWAYS accept ancestors of the current path and the current path itself.
-            if (m_currentPath.startsWith(filePath, Qt::CaseInsensitive)) {
+            const QString filePrefix = (filePath == "/") ? "/" : (filePath + "/");
+            if (m_currentPath.compare(filePath, Qt::CaseInsensitive) == 0 ||
+                m_currentPath.startsWith(filePrefix, Qt::CaseInsensitive)) {
                 return true;
             }
 
             // 2. Check if this is a descendant of the current directory subtree.
-            bool isDescendant = filePath.startsWith(m_currentPath + "/", Qt::CaseInsensitive);
+            const QString curPrefix = (m_currentPath == "/") ? "/" : (m_currentPath + "/");
+            bool isDescendant = filePath.startsWith(curPrefix, Qt::CaseInsensitive);
             if (!isDescendant) {
                 return true;
             }
@@ -1200,10 +1203,10 @@ private:
     QTimer* m_searchUpdateTimer = nullptr;
     QStringList m_bufferedSearchResults;
 
-    QRubberBand* m_rubberBand = nullptr;
+    QPointer<QRubberBand> m_rubberBand;
     QPoint m_rubberBandOrigin;
     bool m_isRubberBandActive = false;
-    QWidget* m_rubberBandTargetView = nullptr;
+    QPointer<QWidget> m_rubberBandTargetView;
 
     QTreeView* m_treeView = nullptr;
     CustomFileSystemModel* m_fileModel = nullptr;
